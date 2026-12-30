@@ -52,6 +52,28 @@ curl -fsSL https://raw.githubusercontent.com/rajivmehtaflex/assistant-plugins/ma
 
 For example, enter `/hi-there Mantra`. The template calls the installed greeting tool, which returns only the greeting.
 
+## Set up JunctionAI Voice
+
+No large model binaries or Git LFS are required. The first time a user clicks **Mic** for **English** or **Gujarati**, the
+server automatically downloads the needed assets from [`dkaraush/tinyasr`](https://github.com/dkaraush/tinyasr) into
+`~/.cache/pi/junctionai-voice/` and serves them same-origin from `/x/junctionai.voice/:file`:
+
+| Asset | Size | Purpose |
+|---|---|---|
+| `tinyasr.wasm` | ~866 KB | Single-threaded WebAssembly speech engine (no COOP/COEP headers required) |
+| `silero_vad.onnx.gz` | ~1.9 MB | Local Voice Activity Detection (drops silence & noise) |
+| `en-es-it-pt.tzf.gz` | ~31 MB | English ASR model |
+| `gu-bn-pa-si-or-as.tzf.gz` | ~37 MB | Gujarati ASR model |
+
+Controls added to the composer bar:
+
+- **`AI` / `Raw`:** toggles strict copy-edit grammar cleanup via your configured **OpenRouter** provider (`openrouter/free`,
+  polishes questions without answering them). Falls back automatically to raw text if OpenRouter is unavailable or
+  unconfigured.
+- **`EN` / `GU`:** switches between English and Gujarati dictation.
+- **Mic:** starts recording with browser noise suppression, echo cancellation, and auto gain control. Auto-stops and
+  inserts text into the composer after **2.2 seconds of silence** (or click **Mic** again to stop immediately).
+
 ## Install one plugin from a local checkout
 
 After cloning this repository, install one plugin by its folder path instead of installing the whole bundle:
