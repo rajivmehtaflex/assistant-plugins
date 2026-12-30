@@ -1,6 +1,6 @@
 # Pi Roam Plugin Suite
 
-A GitHub-installable bundle of three Pi Roam plugins: Editable Prompts, Hello Greetings, and SQLite Guestbook.
+A GitHub-installable bundle of four Pi Roam plugins: MCP Apps, Editable Prompts, Hello Greetings, and SQLite Guestbook.
 
 ## Requirements
 
@@ -23,13 +23,15 @@ You can also open **Plugins → Add plugin** in Pi Roam and enter:
 git:github.com/rajivmehtaflex/assistant-plugins
 ```
 
-The root `package.json` declares all three plugin folders under `chord.plugins`, so one installation command installs the
+The root `package.json` declares all four plugin folders under `chord.plugins`, so one installation command installs the
 whole suite.
 
 ## Plugins in this bundle
 
 - **Editable Prompts** adds an editor for the latest prompt you sent in a Coding session. Sending an edit adds a new
   message, leaving the original transcript entry intact.
+- **MCP Apps** connects to Streamable HTTP MCP servers that advertise the `io.modelcontextprotocol/ui` extension. It
+  renders `ui://` resources in sandboxed iframes and provides agent tools, server settings, and diagnostics.
 - **Hello Greetings** adds a deterministic greeting tool for India Standard Time and a `/hi-there <name>` prompt
   template.
 - **SQLite Guestbook** adds a session-scoped guestbook. Participants can add notes; Viewers can read them.
@@ -56,7 +58,7 @@ pi-roam plugin install ./hello-greetings --yes
 pi-roam apply
 ```
 
-Replace `hello-greetings` with `editable-prompts` or `sqlite-guestbook` to install either of the other plugins.
+Replace `hello-greetings` with `acme-mcp-apps`, `editable-prompts`, or `sqlite-guestbook` to install another plugin.
 
 ## Development
 

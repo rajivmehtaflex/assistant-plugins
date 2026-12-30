@@ -1,0 +1,44 @@
+/* Sandboxed MCP App iframe container and diagnostic/preview layouts using Elanor semantic tokens. */
+
+.container {
+	display: flex;
+	flex-direction: column;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	min-inline-size: 0;
+}
+
+.frame {
+	display: block;
+	inline-size: 100%;
+	min-block-size: 120px;
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-default);
+	background: transparent;
+}
+
+.bordered {
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-primary);
+}
+
+.meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+}
+
+.table {
+	inline-size: 100%;
+}
+
+.detailText {
+	font: var(--semantic-typography-ui-secondary);
+	font-family: var(--semantic-font-family-code);
+	word-break: break-word;
+	white-space: pre-wrap;
+}
+
+.mono {
+	font: var(--semantic-typography-ui-secondary);
+	font-family: var(--semantic-font-family-code);
+}

@@ -4,12 +4,14 @@
 	"private": true,
 	"type": "module",
 	"workspaces": [
+		"acme-mcp-apps",
 		"editable-prompts",
 		"hello-greetings",
 		"sqlite-guestbook"
 	],
 	"chord": {
 		"plugins": [
+			"acme-mcp-apps",
 			"editable-prompts",
 			"hello-greetings",
 			"sqlite-guestbook"

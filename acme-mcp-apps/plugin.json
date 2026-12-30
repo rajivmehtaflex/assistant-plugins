@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "acme.mcp-apps",
+	"version": "0.1.0",
+	"title": "MCP Apps",
+	"description": "Connects to MCP Apps servers (io.modelcontextprotocol/ui) and renders ui:// resources in sandboxed iframes.",
+	"icon": "apps",
+	"requires": ["pi.harness"]
+}
