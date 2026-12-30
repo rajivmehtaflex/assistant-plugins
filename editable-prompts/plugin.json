@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "codespace.editable-prompts",
+	"version": "0.1.0",
+	"title": "Editable Prompts",
+	"description": "Edit sent user prompts and fork conversation lineage."
+}

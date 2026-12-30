@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "hello-greetings",
+	"version": "0.1.0",
+	"title": "Hello Greetings",
+	"description": "Adds a `/hi-there <name>` prompt template and a deterministic greeting tool that chooses Morning, Afternoon, Evening, or Night using the current India Standard Time.",
+	"requires": ["pi.harness", "pi.prompt"]
+}

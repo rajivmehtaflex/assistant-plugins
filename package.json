@@ -1,0 +1,24 @@
+{
+	"name": "pi-roam-plugin-suite",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"workspaces": [
+		"editable-prompts",
+		"hello-greetings",
+		"sqlite-guestbook"
+	],
+	"chord": {
+		"plugins": [
+			"editable-prompts",
+			"hello-greetings",
+			"sqlite-guestbook"
+		]
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"scripts": {
+		"check": "npm run check --workspaces --if-present"
+	}
+}

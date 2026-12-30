@@ -1,0 +1,68 @@
+# Pi Roam Plugin Suite
+
+A GitHub-installable bundle of three Pi Roam plugins: Editable Prompts, Hello Greetings, and SQLite Guestbook.
+
+## Requirements
+
+- Pi Roam 1.12.0 or newer.
+- Node.js 26.15.1 or newer on the Pi Roam host.
+
+## Install the bundle
+
+From the machine running Pi Roam, install the bundle from GitHub and apply the plugins:
+
+```sh
+pi-roam plugin install git:github.com/rajivmehtaflex/pi-roam-plugin --yes
+pi-roam apply
+pi-roam plugin list
+```
+
+You can also open **Plugins → Add plugin** in Pi Roam and enter:
+
+```text
+git:github.com/rajivmehtaflex/pi-roam-plugin
+```
+
+The root `package.json` declares all three plugin folders under `chord.plugins`, so one installation command installs the
+whole suite.
+
+## Plugins in this bundle
+
+- **Editable Prompts** adds an editor for the latest prompt you sent in a Coding session. Sending an edit adds a new
+  message, leaving the original transcript entry intact.
+- **Hello Greetings** adds a deterministic greeting tool for India Standard Time and a `/hi-there <name>` prompt
+  template.
+- **SQLite Guestbook** adds a session-scoped guestbook. Participants can add notes; Viewers can read them.
+
+## Set up `/hi-there`
+
+Prompt templates live in a project's `.pi/prompts/` directory. From your project directory, copy the bundled template
+there, then use the slash command in a session working in that project:
+
+```sh
+mkdir -p .pi/prompts
+curl -fsSL https://raw.githubusercontent.com/rajivmehtaflex/pi-roam-plugin/main/hello-greetings/templates/hi-there.md \
+  -o .pi/prompts/hi-there.md
+```
+
+For example, enter `/hi-there Mantra`. The template calls the installed greeting tool, which returns only the greeting.
+
+## Install one plugin from a local checkout
+
+After cloning this repository, install one plugin by its folder path instead of installing the whole bundle:
+
+```sh
+pi-roam plugin install ./hello-greetings --yes
+pi-roam apply
+```
+
+Replace `hello-greetings` with `editable-prompts` or `sqlite-guestbook` to install either of the other plugins.
+
+## Development
+
+Install the workspace dependencies and check all plugins from the repository root:
+
+```sh
+npm install --ignore-scripts
+npm run check
+```

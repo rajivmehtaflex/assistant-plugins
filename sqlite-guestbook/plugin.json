@@ -1,0 +1,7 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "codespace.sqlite-guestbook",
+	"version": "0.1.0",
+	"title": "SQLite Guestbook",
+	"description": "A session-scoped guestbook backed by Pi Roam’s SQLite store."
+}
