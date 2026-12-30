@@ -1,0 +1,6 @@
+{
+	"name": "junctionai.ui",
+	"version": "0.1.0",
+	"title": "JunctionAI UI",
+	"description": "Unified JunctionAI UI plugin: applies 14px global rounded corners, JunctionAI branding (title bar, tab title, favicon, marks), and hover copy-to-clipboard button under user prompt bubbles."
+}

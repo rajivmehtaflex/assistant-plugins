@@ -1,6 +1,6 @@
 # Pi Roam Plugin Suite
 
-A GitHub-installable bundle of five Pi Roam plugins: MCP Apps, Editable Prompts, Hello Greetings, JunctionAI Voice, and SQLite Guestbook.
+A GitHub-installable bundle of six Pi Roam plugins: MCP Apps, Editable Prompts, Hello Greetings, JunctionAI UI, JunctionAI Voice, and SQLite Guestbook.
 
 ## Requirements
 
@@ -23,7 +23,7 @@ You can also open **Plugins → Add plugin** in Pi Roam and enter:
 git:github.com/rajivmehtaflex/assistant-plugins
 ```
 
-The root `package.json` declares all five plugin folders under `chord.plugins`, so one installation command installs the
+The root `package.json` declares all six plugin folders under `chord.plugins`, so one installation command installs the
 whole suite.
 
 ## Plugins in this bundle
@@ -34,6 +34,8 @@ whole suite.
   renders `ui://` resources in sandboxed iframes and provides agent tools, server settings, and diagnostics.
 - **Hello Greetings** adds a deterministic greeting tool for India Standard Time and a `/hi-there <name>` prompt
   template.
+- **JunctionAI UI** applies global `14px` rounded corners, **JunctionAI** branding (title bar, tab title, favicon,
+  and inline marks), and a hover fade-in/out **Copy prompt** button under every user prompt bubble.
 - **JunctionAI Voice** adds on-device English and Gujarati voice input to the composer using tinyasr WebAssembly
   (models download on demand to `~/.cache/pi/junctionai-voice/`), hands-free auto-stop on silence, and optional
   `openrouter/free` grammar cleanup without answering questions.
@@ -91,7 +93,7 @@ pi-roam plugin install ./hello-greetings --yes
 pi-roam apply
 ```
 
-Replace `hello-greetings` with `acme-mcp-apps`, `editable-prompts`, `junctionai-voice`, or `sqlite-guestbook` to install another plugin.
+Replace `hello-greetings` with `acme-mcp-apps`, `editable-prompts`, `junctionai-ui`, `junctionai-voice`, or `sqlite-guestbook` to install another plugin.
 
 ## Development
 
