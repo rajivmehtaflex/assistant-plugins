@@ -12,7 +12,7 @@ A GitHub-installable bundle of three Pi Roam plugins: Editable Prompts, Hello Gr
 From the machine running Pi Roam, install the bundle from GitHub and apply the plugins:
 
 ```sh
-pi-roam plugin install git:github.com/rajivmehtaflex/pi-roam-plugin --yes
+pi-roam plugin install git:github.com/rajivmehtaflex/assistant-plugins --yes
 pi-roam apply
 pi-roam plugin list
 ```
@@ -20,7 +20,7 @@ pi-roam plugin list
 You can also open **Plugins → Add plugin** in Pi Roam and enter:
 
 ```text
-git:github.com/rajivmehtaflex/pi-roam-plugin
+git:github.com/rajivmehtaflex/assistant-plugins
 ```
 
 The root `package.json` declares all three plugin folders under `chord.plugins`, so one installation command installs the
@@ -41,7 +41,7 @@ there, then use the slash command in a session working in that project:
 
 ```sh
 mkdir -p .pi/prompts
-curl -fsSL https://raw.githubusercontent.com/rajivmehtaflex/pi-roam-plugin/main/hello-greetings/templates/hi-there.md \
+curl -fsSL https://raw.githubusercontent.com/rajivmehtaflex/assistant-plugins/main/hello-greetings/templates/hi-there.md \
   -o .pi/prompts/hi-there.md
 ```
 
