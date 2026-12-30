@@ -1,0 +1,6 @@
+{
+	"name": "junctionai.voice",
+	"version": "0.1.0",
+	"title": "JunctionAI Voice",
+	"description": "On-device voice input plugin for Pi Roam using tinyasr WebAssembly with English and Gujarati models downloaded on demand, plus optional openrouter/free grammar cleanup."
+}

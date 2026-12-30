@@ -1,0 +1,19 @@
+{
+	"name": "junctionai-voice",
+	"version": "0.1.0",
+	"description": "On-device voice input plugin for Pi Roam using tinyasr WebAssembly with English and Gujarati models downloaded on demand, plus optional openrouter/free grammar cleanup.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"license": "MIT",
+	"type": "module",
+	"exports": {
+		"./contract": "./contract.ts"
+	},
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	}
+}
