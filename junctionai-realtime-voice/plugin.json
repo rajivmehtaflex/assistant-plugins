@@ -1,0 +1,6 @@
+{
+	"name": "junctionai.realtimevoice",
+	"version": "0.1.0",
+	"title": "JunctionAI Realtime Voice",
+	"description": "A direct OpenRouter Grok Voice speech-to-speech assistant for Pi Roam."
+}

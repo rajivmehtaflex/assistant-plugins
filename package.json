@@ -8,6 +8,7 @@
 		"editable-prompts",
 		"hello-greetings",
 		"junctionai-ui",
+		"junctionai-realtime-voice",
 		"junctionai-voice",
 		"sqlite-guestbook"
 	],
@@ -17,6 +18,7 @@
 			"editable-prompts",
 			"hello-greetings",
 			"junctionai-ui",
+			"junctionai-realtime-voice",
 			"junctionai-voice",
 			"sqlite-guestbook"
 		]

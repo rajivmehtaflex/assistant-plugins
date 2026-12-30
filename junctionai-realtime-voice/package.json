@@ -1,0 +1,35 @@
+{
+	"name": "junctionai-realtime-voice",
+	"version": "0.1.0",
+	"description": "A direct OpenRouter Grok Voice speech-to-speech assistant for Pi Roam.",
+	"keywords": [
+		"pi-roam-plugin"
+	],
+	"license": "MIT",
+	"type": "module",
+	"engines": {
+		"node": ">=26.15.1"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-roam": "^1.12.0"
+	},
+	"dependencies": {
+		"ws": "^8.23.4"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.3.5",
+		"@earendil-works/pi-roam": "^1.12.0",
+		"@types/node": "^22.19.19",
+		"@types/ws": "^8.18.2",
+		"typescript": "^7.1.1-rc"
+	},
+	"chord": {
+		"external": [
+			"ws"
+		]
+	},
+	"scripts": {
+		"check": "tsc -p . && biome check --error-on-warnings . && pi-roam plugin check .",
+		"test": "node --disable-warning=ExperimentalWarning --import @earendil-works/pi-roam/v1/testing/register --test --test-timeout=120000 \"test/*.test.ts\""
+	}
+}
