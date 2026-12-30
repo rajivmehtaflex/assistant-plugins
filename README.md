@@ -74,6 +74,14 @@ Controls added to the composer bar:
 - **Mic:** starts recording with browser noise suppression, echo cancellation, and auto gain control. Auto-stops and
   inserts text into the composer after **2.2 seconds of silence** (or click **Mic** again to stop immediately).
 
+Configure defaults and run diagnostics in **Settings → This Pi → JunctionAI Voice**:
+
+- Set the cleanup model ID (default `openrouter/free`), optional custom OpenRouter API key (stored server-side at
+  `~/.cache/pi/junctionai-voice/openrouter.key`, mode `0600`), default language (`EN` / `GU`), AI cleanup default, and
+  auto-stop silence timeout (`800–8000 ms`).
+- Click **Run Health Check** to test the live LLM model (latency + sample output) and check whether all four ASR assets
+  are `bundled`, `cached`, or `missing` — with 1-click **Download** buttons for any missing asset.
+
 ## Install one plugin from a local checkout
 
 After cloning this repository, install one plugin by its folder path instead of installing the whole bundle:
