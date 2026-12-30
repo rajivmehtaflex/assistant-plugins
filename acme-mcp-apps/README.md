@@ -23,3 +23,8 @@ npm run test:page
 ```
 
 `npm run test:page` runs the view in a page of a real browser: it needs Chrome or Chromium (`CHROMIUM_BIN` names one it doesn't find by itself).
+
+## Example project
+
+[`ref/mcp-web-app-example.zip`](ref/mcp-web-app-example.zip) contains a small FastMCP app that advertises the MCP Apps
+extension and can be connected to this plugin. The example includes its own setup and local verification instructions.
