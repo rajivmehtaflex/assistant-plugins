@@ -1,6 +1,3 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import {
 	type Ctx,
 	contribute,
@@ -9,7 +6,6 @@ import {
 	type PiRoamPrincipal,
 	type SessionId,
 	type SignInId,
-	type ThingId,
 	until,
 } from "@earendil-works/pi-roam/v1";
 import {
@@ -21,7 +17,6 @@ import {
 	SessionAccess,
 	type WebSocketHandle,
 } from "@earendil-works/pi-roam/v1/server";
-import { Secrets } from "@earendil-works/pi-roam/v1/server/secrets";
 import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import WebSocket, { type RawData } from "ws";
@@ -40,19 +35,33 @@ import {
 	parseQuestion,
 } from "./brain.ts";
 import {
-	buildAudioInputFrame,
-	buildSetupFrame,
-	buildToolResponseFrame,
-	GEMINI_LIVE_MODEL,
-	GEMINI_LIVE_URL,
-	parseGeminiServerMessage,
-} from "./gemini-protocol.ts";
+	buildAudioInputAppend,
+	buildFunctionCallOutput,
+	buildResponseCreate,
+	buildSessionUpdate,
+	buildTruncateItem,
+	parseOpenAIServerMessage,
+	shouldAcceptOpenAISessionReady,
+	shouldProcessOpenAIServerAction,
+} from "./openai-protocol.ts";
 import { realtimeVoicePlugin } from "./plugin.ts";
 import {
+	type RealtimeTarget,
+	resolveRealtimeTarget,
+} from "./realtime-config.ts";
+import { OpenAIRealtimeUsageAccumulator } from "./realtime-usage.ts";
+import {
+	buildRelayTokenResponse,
 	MAX_CLIENT_FRAME_BYTES,
 	validateClientFrame,
+	validatePlaybackProgress,
 	validateStartFrame,
 } from "./relay-protocol.ts";
+import {
+	cancelPendingToolCalls,
+	consumePendingToolCall,
+	markCompletedToolCalls,
+} from "./tool-call-gate.ts";
 
 const CONNECT_TIMEOUT_MS = 20_000;
 const ACCESS_TIMEOUT_MS = 10_000;
@@ -64,66 +73,20 @@ interface Brain {
 	name: string;
 }
 
-/** A tool call Gemini made, waiting for the Pi agent's answer. */
+/** A tool call Realtime made, waiting for the Pi agent's answer. */
 interface PendingCall {
 	id: string;
+	responseId: string;
 	name: string;
 	question: string | null;
+	started: boolean;
 }
 
-function findGoogleSecretRef(): { thing: ThingId; token: string } | null {
-	const paths = [
-		join(homedir(), ".local/share/pi/pis/stage/server/store.sqlite"),
-		join(homedir(), ".local/share/pi/pis/default/server/store.sqlite"),
-	];
-	for (const path of paths) {
-		let db: DatabaseSync | null = null;
-		try {
-			db = new DatabaseSync(path, { open: true, readOnly: true });
-			const row = db
-				.prepare(
-					' SELECT provider, token FROM "pi.providers.model-providers:pi.providers.model-providers" WHERE providerType = ? AND token != ? LIMIT 1',
-				)
-				.get("google", "") as { provider?: string; token?: string } | undefined;
-			if (row?.provider && row.token)
-				return { thing: row.provider as ThingId, token: row.token };
-		} catch {
-			// Try the next Pi Roam instance without returning or logging vault metadata.
-		} finally {
-			db?.close();
-		}
-	}
-	return null;
-}
-
-function decodeSecret(bytes: Uint8Array): string | null {
-	const raw = new TextDecoder().decode(bytes).trim();
-	if (!raw) return null;
-	if (!raw.startsWith("{")) return raw;
-	try {
-		const parsed = JSON.parse(raw) as {
-			key?: unknown;
-			apiKey?: unknown;
-			access?: unknown;
-		};
-		const value = parsed.key ?? parsed.apiKey ?? parsed.access;
-		return typeof value === "string" && value.trim() ? value.trim() : null;
-	} catch {
-		return null;
-	}
-}
-
-async function googleKey(ctx: Ctx): Promise<string | null> {
-	const ref = findGoogleSecretRef();
-	if (!ref) return null;
-	try {
-		const secrets = await ctx.get(Secrets, {});
-		return decodeSecret(
-			await secrets.get({ thing: ref.thing, token: ref.token }, ctx),
-		);
-	} catch {
-		return null;
-	}
+interface OutputItem {
+	readonly itemId: string;
+	readonly contentIndex: number;
+	readonly responseId: string;
+	durationMs: number;
 }
 
 function textFromRaw(data: RawData): string {
@@ -202,7 +165,7 @@ async function maySend(
  * Places `question` in front of `brain`'s session agent as the person's own
  * message and waits for the agent's final answer. The agent runs whatever the
  * request needs — skills, MCP servers, tools — as it would for a typed message;
- * only the final text comes back, for Grok to speak.
+ * only the final text comes back, for the Realtime voice model to speak.
  */
 async function askBrain(
 	host: ServerRuntime["host"],
@@ -272,7 +235,7 @@ const tokenRoute: HttpRoute = async (_request, ctx) => {
 			{ signIn: principal.signIn, path: SOCKET_PATH, lasts: "hour" },
 			ctx,
 		);
-		return { kind: "json", value: { url: answer.url } };
+		return buildRelayTokenResponse(answer.url);
 	} catch {
 		return {
 			kind: "error",
@@ -302,17 +265,27 @@ const realtimeSocket =
 		let settled = false;
 		let started = false;
 		let upstreamOpen = false;
+		let sessionCreated = false;
 		let brainResolved = false;
-		let setupSent = false;
+		let sessionUpdateSent = false;
 		let configured = false;
 		let turnOpen = false;
 		let brain: Brain | null = null;
+		let requestedBrain = false;
+		let latestOutput: OutputItem | undefined;
+		let interruptedOutput: OutputItem | undefined;
+		let interruptResetTimer: NodeJS.Timeout | undefined;
+		const callStartedAt = Date.now();
+		const usage = new OpenAIRealtimeUsageAccumulator();
 		const pendingCalls = new Map<string, PendingCall>();
+		const cancelledResponses = new Set<string>();
 		const clean = () => {
 			if (settled) return;
 			settled = true;
 			pendingCalls.clear();
+			cancelledResponses.clear();
 			if (timeout) clearTimeout(timeout);
+			if (interruptResetTimer) clearTimeout(interruptResetTimer);
 			if (activeByPerson.get(owner) === client) activeByPerson.delete(owner);
 			if (
 				upstream &&
@@ -329,20 +302,20 @@ const realtimeSocket =
 			if (!settled && client.readyState === WebSocket.OPEN)
 				client.send(JSON.stringify(event));
 		};
-		/** Gemini accepts `setup` exactly once as the first upstream frame. */
-		const maybeSendSetup = () => {
+		/** Configure only after the model-created event and the Pi Send check. */
+		const maybeSendSessionUpdate = () => {
 			if (
-				setupSent ||
+				sessionUpdateSent ||
 				!upstreamOpen ||
+				!sessionCreated ||
 				!brainResolved ||
 				upstream?.readyState !== WebSocket.OPEN
 			)
 				return;
-			setupSent = true;
+			sessionUpdateSent = true;
 			upstream.send(
 				JSON.stringify(
-					buildSetupFrame({
-						model: GEMINI_LIVE_MODEL,
+					buildSessionUpdate({
 						brain: brain !== null,
 						instructionsText: instructions(brain !== null),
 						toolDeclaration: askPiAgentDeclaration(),
@@ -351,15 +324,15 @@ const realtimeSocket =
 			);
 		};
 
-		/** Answers one Gemini tool call: through the brain when there is one, else with why not. */
+		/** Answers one Realtime tool call, keeping stale async replies out of the session. */
 		const resolveCall = async (call: PendingCall) => {
 			const sendResponse = (answer: string) => {
-				if (!pendingCalls.has(call.id)) return;
-				pendingCalls.delete(call.id);
-				if (upstream?.readyState === WebSocket.OPEN) {
+				if (!consumePendingToolCall(pendingCalls, call.id)) return;
+				if (!settled && upstream?.readyState === WebSocket.OPEN) {
 					upstream.send(
-						JSON.stringify(buildToolResponseFrame(call.id, call.name, answer)),
+						JSON.stringify(buildFunctionCallOutput(call.id, { answer })),
 					);
+					upstream.send(JSON.stringify(buildResponseCreate()));
 				}
 			};
 			if (call.name !== ASK_PI_AGENT || call.question === null) {
@@ -387,12 +360,11 @@ const realtimeSocket =
 			} catch {
 				answer = ANSWER_REFUSED;
 			}
-			if (settled) return;
-			// Show the answer even if the caller cancelled the tool call meanwhile.
+			if (settled || !pendingCalls.has(call.id)) return;
 			sendToClient({ type: "relay.brain", state: "answered", text: answer });
 			sendResponse(answer);
 		};
-		/** The call's first frame named its brain (or not): checked, then Gemini is configured. */
+		/** The call's first frame named its brain (or not): check Send, then configure. */
 		const begin = async (sessionId: string | null) => {
 			let behind: Brain | null = null;
 			if (sessionId !== null) {
@@ -406,13 +378,9 @@ const realtimeSocket =
 			}
 			if (settled) return;
 			brain = behind;
+			requestedBrain = sessionId !== null;
 			brainResolved = true;
-			maybeSendSetup();
-			sendToClient({
-				type: "relay.ready",
-				brain: behind !== null,
-				requested: sessionId !== null,
-			});
+			maybeSendSessionUpdate();
 		};
 
 		// Registered before the first await: the page sends `relay.start` the
@@ -435,7 +403,7 @@ const realtimeSocket =
 					void begin(start.session);
 					return;
 				}
-				// An older page bundle opens with audio alone: the call runs on Gemini only.
+				// An older page bundle opens with audio alone: run without a brain.
 				if (!validateClientFrame(text).ok) {
 					sendError(
 						client,
@@ -445,6 +413,39 @@ const realtimeSocket =
 					return;
 				}
 				void begin(null);
+			}
+			const progress = validatePlaybackProgress(
+				text,
+				interruptedOutput === undefined
+					? undefined
+					: {
+							itemId: interruptedOutput.itemId,
+							contentIndex: interruptedOutput.contentIndex,
+							maxPlayedMs: interruptedOutput.durationMs,
+						},
+			);
+			if (progress.ok) {
+				if (upstream?.readyState === WebSocket.OPEN) {
+					upstream.send(
+						JSON.stringify(
+							buildTruncateItem(
+								progress.itemId,
+								progress.contentIndex,
+								progress.playedMs,
+							),
+						),
+					);
+				}
+				interruptedOutput = undefined;
+				if (interruptResetTimer) clearTimeout(interruptResetTimer);
+				interruptResetTimer = undefined;
+				return;
+			}
+			if (progress.reason === "stale playback progress") return;
+			if (progress.reason !== "unsupported event type") {
+				sendError(client, "Invalid voice playback progress.");
+				clean();
+				return;
 			}
 			const check = validateClientFrame(text);
 			if (!check.ok) {
@@ -456,118 +457,196 @@ const realtimeSocket =
 				return;
 			}
 			if (configured && upstream?.readyState === WebSocket.OPEN) {
-				upstream.send(JSON.stringify(buildAudioInputFrame(check.audio)));
+				upstream.send(JSON.stringify(buildAudioInputAppend(check.audio)));
 			}
 		});
 
-		const key = await googleKey(ctx);
-		if (settled || client.readyState !== WebSocket.OPEN) return;
-		if (!key) {
+		let target: RealtimeTarget;
+		try {
+			target = resolveRealtimeTarget();
+		} catch (error) {
+			if (settled || client.readyState !== WebSocket.OPEN) return;
 			sendError(
 				client,
-				"Google Gemini credential is unavailable from Pi Roam's provider vault.",
+				error instanceof Error
+					? error.message
+					: "Realtime credentials are unavailable.",
 			);
 			clean();
 			return;
 		}
-
+		const providerName =
+			target.mode === "openai" ? "OpenAI Realtime" : "custom Realtime endpoint";
 		try {
-			// The credential is used only inside these server-side handshake headers;
-			// it is never relayed to the browser or logged.
-			upstream = new WebSocket(GEMINI_LIVE_URL, {
-				headers: { "x-goog-api-key": key },
+			// Upstream credentials stay in this server-side handshake and never reach the page.
+			upstream = new WebSocket(target.url, {
+				headers: { Authorization: `Bearer ${target.bearerToken}` },
 				maxPayload: 1024 * 1024,
 			});
 		} catch {
-			sendError(client, "Could not open the Gemini Live connection.");
+			sendError(client, `Could not open the ${providerName} connection.`);
 			clean();
 			return;
 		}
 
 		timeout = setTimeout(() => {
 			if (!configured) {
-				sendError(client, "Gemini Live did not finish connecting in time.");
+				sendError(client, `${providerName} did not finish setting up in time.`);
 				clean();
 			}
 		}, CONNECT_TIMEOUT_MS);
 
 		upstream.on("open", () => {
 			upstreamOpen = true;
-			maybeSendSetup();
+			maybeSendSessionUpdate();
 		});
 
 		upstream.on("message", (data) => {
-			const actions = parseGeminiServerMessage(textFromRaw(data));
+			if (settled) return;
+			const actions = parseOpenAIServerMessage(textFromRaw(data));
 			for (const action of actions) {
+				if (!shouldProcessOpenAIServerAction(configured, action)) continue;
 				switch (action.kind) {
+					case "session_created": {
+						sessionCreated = true;
+						maybeSendSessionUpdate();
+						break;
+					}
 					case "ready": {
+						if (
+							!shouldAcceptOpenAISessionReady({
+								sessionCreated,
+								sessionUpdateSent,
+								configured,
+							})
+						)
+							break;
 						configured = true;
 						if (timeout) clearTimeout(timeout);
 						sendToClient({ type: "session.updated" });
-						break;
-					}
-					case "interrupted": {
-						turnOpen = false;
-						sendToClient({ type: "input_audio_buffer.speech_started" });
-						sendToClient({ type: "response.done" });
-						break;
-					}
-					case "input_transcript": {
 						sendToClient({
-							type: "conversation.item.input_audio_transcription.completed",
-							transcript: action.text,
+							type: "relay.ready",
+							brain: brain !== null,
+							requested: requestedBrain,
 						});
+						if (target.mode === "custom") {
+							sendToClient({
+								type: "relay.cost",
+								cost_dollars: null,
+								duration_ms: Date.now() - callStartedAt,
+							});
+						}
+						break;
+					}
+					case "speech_started": {
+						for (const call of cancelPendingToolCalls(pendingCalls)) {
+							cancelledResponses.add(call.responseId);
+							if (call.question !== null && brain !== null)
+								sendToClient({ type: "relay.brain", state: "dropped" });
+						}
+						interruptedOutput = latestOutput;
+						if (interruptResetTimer) clearTimeout(interruptResetTimer);
+						const captured = interruptedOutput;
+						interruptResetTimer = setTimeout(() => {
+							if (interruptedOutput === captured) interruptedOutput = undefined;
+						}, 2_000);
+						sendToClient({ type: "input_audio_buffer.speech_started" });
 						break;
 					}
 					case "audio": {
+						const durationMs =
+							Buffer.from(action.data, "base64").byteLength / 48;
+						latestOutput =
+							latestOutput?.itemId === action.itemId &&
+							latestOutput.contentIndex === action.contentIndex
+								? {
+										...latestOutput,
+										durationMs: latestOutput.durationMs + durationMs,
+									}
+								: {
+										itemId: action.itemId,
+										contentIndex: action.contentIndex,
+										responseId: action.responseId,
+										durationMs,
+									};
 						if (!turnOpen) {
 							turnOpen = true;
 							sendToClient({ type: "response.created" });
 						}
 						sendToClient({
 							type: "response.output_audio.delta",
+							item_id: action.itemId,
+							content_index: action.contentIndex,
 							delta: action.data,
 						});
 						break;
 					}
-					case "output_transcript": {
+					case "assistant_transcript_delta": {
 						if (!turnOpen) {
 							turnOpen = true;
 							sendToClient({ type: "response.created" });
 						}
 						sendToClient({
 							type: "response.output_audio_transcription.delta",
+							item_id: action.itemId,
 							delta: action.text,
 						});
 						break;
 					}
-					case "turn_complete": {
+					case "assistant_transcript_done": {
+						sendToClient({
+							type: "response.output_audio_transcription.done",
+							item_id: action.itemId,
+							transcript: action.text,
+						});
+						break;
+					}
+					case "response_done": {
 						turnOpen = false;
+						sendToClient({
+							type: "relay.cost",
+							cost_dollars:
+								target.mode === "openai" ? usage.add(action.usage) : null,
+							duration_ms: Date.now() - callStartedAt,
+						});
 						sendToClient({ type: "response.output_audio.done" });
-						sendToClient({ type: "response.done" });
+						sendToClient({
+							type: "response.done",
+							response_id: action.responseId,
+							status: action.status,
+						});
+						if (action.status === "completed") {
+							for (const call of markCompletedToolCalls(
+								pendingCalls,
+								action.responseId,
+							)) {
+								void resolveCall(call);
+							}
+						} else {
+							cancelledResponses.add(action.responseId);
+							for (const call of cancelPendingToolCalls(
+								pendingCalls,
+								action.responseId,
+							)) {
+								if (call.question !== null && brain !== null)
+									sendToClient({ type: "relay.brain", state: "dropped" });
+							}
+						}
 						break;
 					}
 					case "tool_call": {
-						for (const call of action.calls) {
-							const pending: PendingCall = {
-								id: call.id,
-								name: call.name,
-								question:
-									call.name === ASK_PI_AGENT ? parseQuestion(call.args) : null,
-							};
-							pendingCalls.set(pending.id, pending);
-							void resolveCall(pending);
-						}
-						break;
-					}
-					case "tool_cancel": {
-						for (const id of action.ids) {
-							const cut = pendingCalls.get(id);
-							pendingCalls.delete(id);
-							if (cut && cut.question !== null && brain !== null) {
-								sendToClient({ type: "relay.brain", state: "dropped" });
-							}
-						}
+						if (cancelledResponses.has(action.responseId)) break;
+						const pending: PendingCall = {
+							id: action.id,
+							responseId: action.responseId,
+							name: action.name,
+							question:
+								action.name === ASK_PI_AGENT
+									? parseQuestion(action.arguments)
+									: null,
+							started: false,
+						};
+						pendingCalls.set(pending.id, pending);
 						break;
 					}
 					case "error": {
@@ -575,14 +654,14 @@ const realtimeSocket =
 							if (timeout) clearTimeout(timeout);
 							sendError(
 								client,
-								"Gemini Live rejected the session setup. Check model access and API key permissions.",
+								`${providerName} rejected the session setup. Check endpoint access and credentials.`,
 							);
 							clean();
 							return;
 						}
 						sendToClient({
 							type: "error",
-							error: { message: "Gemini Live reported an error." },
+							error: { message: "Realtime provider reported an error." },
 						});
 						break;
 					}
@@ -595,25 +674,27 @@ const realtimeSocket =
 			const status = response.statusCode;
 			const accessHint =
 				status === 401 || status === 403
-					? " Check Gemini API key access, billing, and region."
+					? target.mode === "openai"
+						? " Check OPENAI_API_KEY access and billing."
+						: " Check the proxy bearer token and endpoint authentication."
 					: "";
 			sendError(
 				client,
-				`Gemini Live rejected the connection (HTTP ${status ?? "unknown"}).${accessHint}`,
+				`${providerName} rejected the connection (HTTP ${status ?? "unknown"}).${accessHint}`,
 			);
 			clean();
 		});
 
 		upstream.on("error", () => {
 			if (timeout) clearTimeout(timeout);
-			sendError(client, "Gemini Live connection failed.");
+			sendError(client, `${providerName} connection failed.`);
 			clean();
 		});
 
 		upstream.on("close", () => {
 			if (timeout) clearTimeout(timeout);
 			if (!settled && client.readyState === WebSocket.OPEN)
-				client.close(1000, "Gemini Live session ended");
+				client.close(1000, `${providerName} session ended`);
 			clean();
 		});
 	};

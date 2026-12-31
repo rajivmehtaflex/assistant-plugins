@@ -17,6 +17,11 @@ const AUDIO_APPEND_TYPE = "input_audio_buffer.append";
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 
+/** The browser only receives its short-lived Pi Roam relay URL. */
+export function buildRelayTokenResponse(url: string) {
+	return { kind: "json" as const, value: { url } };
+}
+
 export type StartFrameCheck =
 	| { ok: true; session: string | null }
 	| { ok: false; reason: string };
@@ -48,6 +53,74 @@ export function validateStartFrame(raw: string): StartFrameCheck {
 export type ClientFrameCheck =
 	| { ok: true; audio: string }
 	| { ok: false; reason: string };
+
+export type PlaybackProgressTarget = {
+	readonly itemId: string;
+	readonly contentIndex: number;
+	readonly maxPlayedMs: number;
+};
+
+export type PlaybackProgressCheck =
+	| {
+			ok: true;
+			itemId: string;
+			contentIndex: number;
+			playedMs: number;
+	  }
+	| { ok: false; reason: string };
+
+/** Validates a browser report against the current server-issued audio item. */
+export function validatePlaybackProgress(
+	raw: string,
+	target: PlaybackProgressTarget | undefined,
+): PlaybackProgressCheck {
+	let event: Record<string, unknown>;
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (
+			typeof parsed !== "object" ||
+			parsed === null ||
+			Array.isArray(parsed)
+		) {
+			return { ok: false, reason: "frame is not an object" };
+		}
+		event = parsed as Record<string, unknown>;
+	} catch {
+		return { ok: false, reason: "frame is not JSON" };
+	}
+	if (event.type !== "relay.playback_progress")
+		return { ok: false, reason: "unsupported event type" };
+	if (raw.length > 1024) return { ok: false, reason: "frame too large" };
+	if (
+		typeof event.item_id !== "string" ||
+		event.item_id.length === 0 ||
+		event.item_id.trim().length === 0 ||
+		event.item_id.length > 200 ||
+		!Number.isInteger(event.content_index) ||
+		typeof event.content_index !== "number" ||
+		event.content_index < 0 ||
+		typeof event.played_ms !== "number" ||
+		!Number.isFinite(event.played_ms) ||
+		event.played_ms < 0
+	) {
+		return { ok: false, reason: "invalid playback progress" };
+	}
+	if (
+		target === undefined ||
+		event.item_id !== target.itemId ||
+		event.content_index !== target.contentIndex
+	) {
+		return { ok: false, reason: "stale playback progress" };
+	}
+	if (event.played_ms > target.maxPlayedMs)
+		return { ok: false, reason: "played duration exceeds audio item" };
+	return {
+		ok: true,
+		itemId: event.item_id,
+		contentIndex: event.content_index,
+		playedMs: event.played_ms,
+	};
+}
 
 export function validateClientFrame(raw: string): ClientFrameCheck {
 	if (raw.length > MAX_CLIENT_FRAME_BYTES)

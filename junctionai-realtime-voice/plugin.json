@@ -2,5 +2,5 @@
 	"name": "junctionai.realtimevoice",
 	"version": "0.1.0",
 	"title": "JunctionAI Realtime Voice",
-	"description": "A direct Google Gemini Live (gemini-live-1) speech-to-speech assistant for Pi Roam."
+	"description": "An OpenAI Realtime speech-to-speech assistant for Pi Roam with optional custom WebSocket endpoints."
 }

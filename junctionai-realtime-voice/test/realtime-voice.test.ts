@@ -19,13 +19,35 @@ import {
 	toolOutput,
 } from "../brain.ts";
 import {
-	buildAudioInputFrame,
-	buildSetupFrame,
-	buildToolResponseFrame,
-	GEMINI_LIVE_MODEL,
-	parseGeminiServerMessage,
-} from "../gemini-protocol.ts";
-import { validateClientFrame, validateStartFrame } from "../relay-protocol.ts";
+	buildAudioInputAppend,
+	buildFunctionCallOutput,
+	buildResponseCreate,
+	buildSessionUpdate,
+	buildTruncateItem,
+	parseOpenAIServerMessage,
+	shouldAcceptOpenAISessionReady,
+	shouldProcessOpenAIServerAction,
+} from "../openai-protocol.ts";
+import { playedAudioMilliseconds } from "../playback-progress.ts";
+import {
+	DEFAULT_OPENAI_REALTIME_URL,
+	resolveRealtimeTarget,
+} from "../realtime-config.ts";
+import {
+	estimateOpenAIUsageCost,
+	OpenAIRealtimeUsageAccumulator,
+} from "../realtime-usage.ts";
+import {
+	buildRelayTokenResponse,
+	validateClientFrame,
+	validatePlaybackProgress,
+	validateStartFrame,
+} from "../relay-protocol.ts";
+import {
+	cancelPendingToolCalls,
+	consumePendingToolCall,
+	markCompletedToolCalls,
+} from "../tool-call-gate.ts";
 
 it("downsamples 48 kHz to 24 kHz by averaging sample pairs", () => {
 	const input = new Float32Array([0, 1, 0, -1, 0.5, -0.5]);
@@ -106,6 +128,110 @@ it("relay rejects oversized frames and non-base64 audio", () => {
 		audio: "not base64!!",
 	});
 	assert.equal(validateClientFrame(bad).ok, false);
+});
+
+it("relay validates playback progress only for the current assistant audio item", () => {
+	const expected = { itemId: "item-1", contentIndex: 0, maxPlayedMs: 1_200 };
+	assert.deepEqual(
+		validatePlaybackProgress(
+			JSON.stringify({
+				type: "relay.playback_progress",
+				item_id: "item-1",
+				content_index: 0,
+				played_ms: 835,
+			}),
+			expected,
+		),
+		{ ok: true, itemId: "item-1", contentIndex: 0, playedMs: 835 },
+	);
+	assert.equal(
+		validatePlaybackProgress(
+			JSON.stringify({
+				type: "relay.playback_progress",
+				item_id: "item-1",
+				content_index: 0,
+				played_ms: -1,
+			}),
+			expected,
+		).ok,
+		false,
+	);
+	assert.deepEqual(
+		validatePlaybackProgress(
+			JSON.stringify({
+				type: "relay.playback_progress",
+				item_id: "stale-item",
+				content_index: 0,
+				played_ms: 400,
+			}),
+			expected,
+		),
+		{ ok: false, reason: "stale playback progress" },
+	);
+	assert.deepEqual(
+		validatePlaybackProgress(
+			JSON.stringify({
+				type: "relay.playback_progress",
+				item_id: "item-1",
+				content_index: 0,
+				played_ms: 1_300,
+			}),
+			expected,
+		),
+		{ ok: false, reason: "played duration exceeds audio item" },
+	);
+	assert.deepEqual(
+		validatePlaybackProgress(
+			JSON.stringify({
+				type: "relay.playback_progress",
+				item_id: "   ",
+				content_index: 0,
+				played_ms: 10,
+			}),
+			expected,
+		),
+		{ ok: false, reason: "invalid playback progress" },
+	);
+
+	const micAudio = Buffer.alloc(4_096).toString("base64");
+	const micFrame = JSON.stringify({
+		type: "input_audio_buffer.append",
+		audio: micAudio,
+	});
+	assert.ok(micFrame.length > 1_024);
+	assert.deepEqual(validatePlaybackProgress(micFrame, expected), {
+		ok: false,
+		reason: "unsupported event type",
+	});
+	assert.deepEqual(validateClientFrame(micFrame), {
+		ok: true,
+		audio: micAudio,
+	});
+});
+
+it("counts actually played chunks across scheduling gaps and skips finished audio", () => {
+	const chunks = [
+		{ startAt: 0.125, endAt: 0.25 },
+		{ startAt: 0.5, endAt: 0.625 },
+	];
+	assert.equal(playedAudioMilliseconds(chunks, 0.5625, false), 187);
+	assert.equal(playedAudioMilliseconds(chunks, 0.25, false), 125);
+	assert.equal(playedAudioMilliseconds(chunks, 0.625, true), null);
+	assert.equal(playedAudioMilliseconds(chunks, 0.625, false), 250);
+});
+
+it("relay token response exposes only the Pi Roam relay URL", () => {
+	assert.deepEqual(
+		buildRelayTokenResponse(
+			"wss://pi.example.test/x/junctionai.realtimevoice/session?pi-roam-token=short-lived",
+		),
+		{
+			kind: "json",
+			value: {
+				url: "wss://pi.example.test/x/junctionai.realtimevoice/session?pi-roam-token=short-lived",
+			},
+		},
+	);
 });
 
 it("relay accepts one start frame, with or without a brain session", () => {
@@ -205,89 +331,420 @@ it("the tool output and the session instructions follow the brain state", () => 
 	assert.ok(instructions(false).includes("no access"));
 });
 
-it("gemini setup, audio input, and tool response builders match BidiGenerateContent", () => {
-	const withBrain = buildSetupFrame({
+it("OpenAI session update configures realtime audio and only exposes the brain tool when authorized", () => {
+	const withBrain = buildSessionUpdate({
 		brain: true,
-		instructionsText: "hi",
+		instructionsText: "Speak briefly.",
 		toolDeclaration: askPiAgentDeclaration(),
-	}) as { setup: Record<string, unknown> };
-	assert.equal(withBrain.setup.model, GEMINI_LIVE_MODEL);
-	assert.ok(Array.isArray(withBrain.setup.tools));
-
-	const withoutBrain = buildSetupFrame({
-		brain: false,
-		instructionsText: "hi",
-		toolDeclaration: askPiAgentDeclaration(),
-	}) as { setup: Record<string, unknown> };
-	assert.equal(withoutBrain.setup.tools, undefined);
-
-	assert.deepEqual(buildAudioInputFrame("AQID"), {
-		realtimeInput: {
-			audio: { mimeType: "audio/pcm;rate=24000", data: "AQID" },
-		},
 	});
-
-	assert.deepEqual(buildToolResponseFrame("call-1", ASK_PI_AGENT, "done"), {
-		toolResponse: {
-			functionResponses: [
-				{ id: "call-1", name: ASK_PI_AGENT, response: { answer: "done" } },
+	assert.deepEqual(withBrain, {
+		type: "session.update",
+		session: {
+			type: "realtime",
+			instructions: "Speak briefly.",
+			output_modalities: ["audio"],
+			audio: {
+				input: {
+					format: { type: "audio/pcm", rate: 24_000 },
+					turn_detection: {
+						type: "server_vad",
+						create_response: true,
+						interrupt_response: true,
+					},
+				},
+				output: {
+					format: { type: "audio/pcm", rate: 24_000 },
+					voice: "marin",
+				},
+			},
+			tools: [
+				{
+					type: "function",
+					name: ASK_PI_AGENT,
+					description: askPiAgentDeclaration().description,
+					parameters: {
+						type: "object",
+						properties: {
+							question: {
+								type: "string",
+								description: "The user's request, word for word.",
+							},
+						},
+						required: ["question"],
+					},
+				},
 			],
+			tool_choice: "auto",
 		},
 	});
+	assert.equal("model" in withBrain.session, false);
+
+	const withoutBrain = buildSessionUpdate({
+		brain: false,
+		instructionsText: "Speak briefly.",
+		toolDeclaration: askPiAgentDeclaration(),
+	});
+	assert.equal("tools" in withoutBrain.session, false);
+	assert.equal("tool_choice" in withoutBrain.session, false);
 });
 
-it("gemini server message parser translates setup, audio, transcripts, barge-in, and tool calls", () => {
-	assert.deepEqual(parseGeminiServerMessage('{"setupComplete":{}}'), [
-		{ kind: "ready" },
-	]);
+it("OpenAI server event parser maps audio, assistant transcript, VAD, tool, usage, and errors", () => {
 	assert.deepEqual(
-		parseGeminiServerMessage(
+		parseOpenAIServerMessage(
+			'{"type":"session.created","session":{"type":"realtime"}}',
+		),
+		[{ kind: "session_created" }],
+	);
+	assert.deepEqual(
+		parseOpenAIServerMessage(
+			'{"type":"session.updated","session":{"type":"realtime"}}',
+		),
+		[{ kind: "ready" }],
+	);
+	assert.deepEqual(
+		parseOpenAIServerMessage(
 			JSON.stringify({
-				serverContent: {
-					interrupted: true,
-					inputTranscription: { text: " hello " },
-					modelTurn: {
-						parts: [
-							{
-								inlineData: { mimeType: "audio/pcm;rate=24000", data: "AA==" },
-							},
-						],
-					},
-					outputTranscription: { text: "Hi there" },
-					turnComplete: true,
-				},
+				type: "response.output_audio.delta",
+				item_id: "item-1",
+				content_index: 0,
+				response_id: "response-1",
+				delta: "AQID",
 			}),
 		),
 		[
-			{ kind: "interrupted" },
-			{ kind: "input_transcript", text: "hello" },
-			{ kind: "audio", data: "AA==" },
-			{ kind: "output_transcript", text: "Hi there" },
-			{ kind: "turn_complete" },
+			{
+				kind: "audio",
+				itemId: "item-1",
+				contentIndex: 0,
+				responseId: "response-1",
+				data: "AQID",
+			},
 		],
 	);
 	assert.deepEqual(
-		parseGeminiServerMessage(
+		parseOpenAIServerMessage(
 			JSON.stringify({
-				toolCall: {
-					functionCalls: [
-						{ id: "c1", name: ASK_PI_AGENT, args: { question: "who am i" } },
-					],
-				},
-				toolCallCancellation: { ids: ["c0"] },
+				type: "response.output_audio_transcript.delta",
+				item_id: "item-1",
+				content_index: 0,
+				delta: "Hello",
+			}),
+		),
+		[{ kind: "assistant_transcript_delta", itemId: "item-1", text: "Hello" }],
+	);
+	assert.deepEqual(
+		parseOpenAIServerMessage(
+			JSON.stringify({
+				type: "response.output_audio_transcript.done",
+				item_id: "item-1",
+				content_index: 0,
+				transcript: "Hello there.",
+			}),
+		),
+		[
+			{
+				kind: "assistant_transcript_done",
+				itemId: "item-1",
+				text: "Hello there.",
+			},
+		],
+	);
+	assert.deepEqual(
+		parseOpenAIServerMessage('{"type":"input_audio_buffer.speech_started"}'),
+		[{ kind: "speech_started" }],
+	);
+	assert.deepEqual(
+		parseOpenAIServerMessage(
+			JSON.stringify({
+				type: "response.function_call_arguments.done",
+				call_id: "call-1",
+				response_id: "response-1",
+				name: ASK_PI_AGENT,
+				arguments: '{"question":"check my session"}',
 			}),
 		),
 		[
 			{
 				kind: "tool_call",
-				calls: [
-					{ id: "c1", name: ASK_PI_AGENT, args: { question: "who am i" } },
-				],
+				id: "call-1",
+				responseId: "response-1",
+				name: ASK_PI_AGENT,
+				arguments: '{"question":"check my session"}',
 			},
-			{ kind: "tool_cancel", ids: ["c0"] },
 		],
 	);
-	assert.deepEqual(parseGeminiServerMessage("not json"), []);
+	assert.deepEqual(
+		parseOpenAIServerMessage(
+			JSON.stringify({
+				type: "response.function_call_arguments.done",
+				call_id: "call-1",
+				name: ASK_PI_AGENT,
+				arguments: '{"question":"check my session"}',
+			}),
+		),
+		[],
+	);
+	assert.deepEqual(
+		parseOpenAIServerMessage(
+			JSON.stringify({
+				type: "response.done",
+				response: {
+					id: "response-2",
+					status: "cancelled",
+					usage: { total_tokens: 12 },
+				},
+			}),
+		),
+		[
+			{
+				kind: "response_done",
+				responseId: "response-2",
+				status: "cancelled",
+				usage: { total_tokens: 12 },
+			},
+		],
+	);
+	assert.deepEqual(
+		parseOpenAIServerMessage(
+			JSON.stringify({
+				type: "error",
+				error: { message: "bad request" },
+			}),
+		),
+		[{ kind: "error", message: "bad request" }],
+	);
+	assert.deepEqual(parseOpenAIServerMessage("not json"), []);
+	assert.deepEqual(parseOpenAIServerMessage('{"type":"future.event"}'), []);
+});
+
+it("gates upstream traffic until session configuration is acknowledged", () => {
+	const toolCall = {
+		kind: "tool_call" as const,
+		id: "call-1",
+		responseId: "response-1",
+		name: ASK_PI_AGENT,
+		arguments: '{"question":"hello"}',
+	};
+	assert.equal(shouldProcessOpenAIServerAction(false, toolCall), false);
+	assert.equal(shouldProcessOpenAIServerAction(true, toolCall), true);
+	assert.equal(
+		shouldAcceptOpenAISessionReady({
+			sessionCreated: false,
+			sessionUpdateSent: true,
+			configured: false,
+		}),
+		false,
+	);
+	assert.equal(
+		shouldAcceptOpenAISessionReady({
+			sessionCreated: true,
+			sessionUpdateSent: false,
+			configured: false,
+		}),
+		false,
+	);
+	assert.equal(
+		shouldAcceptOpenAISessionReady({
+			sessionCreated: true,
+			sessionUpdateSent: true,
+			configured: false,
+		}),
+		true,
+	);
+	assert.equal(
+		shouldAcceptOpenAISessionReady({
+			sessionCreated: true,
+			sessionUpdateSent: true,
+			configured: true,
+		}),
+		false,
+	);
+});
+
+it("OpenAI client event builders use the Realtime WebSocket wire shapes", () => {
+	assert.deepEqual(buildAudioInputAppend("AQID"), {
+		type: "input_audio_buffer.append",
+		audio: "AQID",
+	});
+	assert.deepEqual(buildFunctionCallOutput("call-1", { answer: "done" }), {
+		type: "conversation.item.create",
+		item: {
+			type: "function_call_output",
+			call_id: "call-1",
+			output: '{"answer":"done"}',
+		},
+	});
+	assert.deepEqual(buildResponseCreate(), { type: "response.create" });
+	assert.deepEqual(buildTruncateItem("item-1", 0, 950), {
+		type: "conversation.item.truncate",
+		item_id: "item-1",
+		content_index: 0,
+		audio_end_ms: 950,
+	});
+	assert.throws(() => buildTruncateItem("item-1", 0, -1));
+	assert.throws(() => buildTruncateItem("item-1", 0, Number.NaN));
+});
+
+it("cancelled Realtime tool calls suppress late Pi-agent replies", () => {
+	const pending = new Map([
+		["call-1", { responseId: "response-1", question: "first" }],
+		["call-2", { responseId: "response-2", question: "second" }],
+	]);
+	assert.deepEqual(cancelPendingToolCalls(pending, "response-1"), [
+		{ responseId: "response-1", question: "first" },
+	]);
+	assert.equal(consumePendingToolCall(pending, "call-1"), false);
+	assert.equal(consumePendingToolCall(pending, "call-2"), true);
+	assert.equal(pending.size, 0);
+});
+
+it("starts Realtime tool calls only after their matching response completed", () => {
+	const pending = new Map([
+		["call-1", { responseId: "response-1", started: false }],
+		["call-2", { responseId: "response-2", started: false }],
+	]);
+	assert.deepEqual(markCompletedToolCalls(pending, "response-1"), [
+		{ responseId: "response-1", started: true },
+	]);
+	assert.deepEqual(markCompletedToolCalls(pending, "response-1"), []);
+	assert.deepEqual(cancelPendingToolCalls(pending, "response-2"), [
+		{ responseId: "response-2", started: false },
+	]);
+	const cancelled = new Map([
+		["call-3", { responseId: "response-3", started: false }],
+	]);
+	assert.equal(cancelPendingToolCalls(cancelled, "response-3").length, 1);
+	assert.deepEqual(markCompletedToolCalls(cancelled, "response-3"), []);
+});
+
+it("Realtime usage estimates audio, text, cached input, and accumulated response cost", () => {
+	const firstUsage = {
+		input_tokens: 2_000,
+		output_tokens: 750,
+		total_tokens: 2_750,
+		input_token_details: {
+			text_tokens: 1_000,
+			audio_tokens: 1_000,
+			image_tokens: 0,
+			cached_tokens: 150,
+			cached_tokens_details: { text_tokens: 100, audio_tokens: 50 },
+		},
+		output_token_details: { text_tokens: 500, audio_tokens: 250 },
+	};
+	assert.ok(
+		Math.abs((estimateOpenAIUsageCost(firstUsage) ?? 0) - 0.016261) < 1e-12,
+	);
+
+	const accumulator = new OpenAIRealtimeUsageAccumulator();
+	assert.ok(Math.abs((accumulator.add(firstUsage) ?? 0) - 0.016261) < 1e-12);
+	assert.ok(
+		Math.abs(
+			(accumulator.add({
+				input_tokens: 300,
+				output_tokens: 200,
+				total_tokens: 500,
+				input_token_details: {
+					text_tokens: 100,
+					audio_tokens: 200,
+					image_tokens: 0,
+					cached_tokens: 0,
+				},
+				output_token_details: { text_tokens: 100, audio_tokens: 100 },
+			}) ?? 0) - 0.020561,
+		) < 1e-12,
+	);
+});
+
+it("missing or invalid Realtime usage makes the cost unavailable", () => {
+	assert.equal(estimateOpenAIUsageCost(null), null);
+	assert.equal(estimateOpenAIUsageCost({}), null);
+	assert.equal(
+		estimateOpenAIUsageCost({
+			input_tokens: 10,
+			output_tokens: 1,
+			input_token_details: {
+				text_tokens: 10,
+				audio_tokens: 0,
+				image_tokens: 0,
+				cached_tokens: 11,
+				cached_tokens_details: { text_tokens: 11, audio_tokens: 0 },
+			},
+			output_token_details: { text_tokens: 1, audio_tokens: 0 },
+		}),
+		null,
+	);
+	const accumulator = new OpenAIRealtimeUsageAccumulator();
+	assert.equal(accumulator.add(null), null);
+	assert.equal(
+		accumulator.add({
+			input_tokens: 1,
+			output_tokens: 1,
+			input_token_details: {
+				text_tokens: 1,
+				audio_tokens: 0,
+				image_tokens: 0,
+				cached_tokens: 0,
+			},
+			output_token_details: { text_tokens: 1, audio_tokens: 0 },
+		}),
+		null,
+	);
+});
+
+it("direct OpenAI target uses only the server API key and the selected model URL", () => {
+	assert.deepEqual(
+		resolveRealtimeTarget({ OPENAI_API_KEY: "openai-test-key" }),
+		{
+			mode: "openai",
+			url: DEFAULT_OPENAI_REALTIME_URL,
+			bearerToken: "openai-test-key",
+		},
+	);
+	assert.match(DEFAULT_OPENAI_REALTIME_URL, /[?&]model=gpt-realtime-2\.1-mini/);
+	assert.throws(() => resolveRealtimeTarget({}), /OPENAI_API_KEY/);
+});
+
+it("custom Realtime target uses only its proxy bearer token", () => {
+	const url = "wss://voice.example.test/v1/realtime?model=local-voice";
+	assert.deepEqual(
+		resolveRealtimeTarget({
+			OPENAI_REALTIME_URL: url,
+			OPENAI_API_KEY: "openai-test-key",
+			OPENAI_REALTIME_PROXY_TOKEN: "proxy-test-token",
+		}),
+		{
+			mode: "custom",
+			url,
+			bearerToken: "proxy-test-token",
+		},
+	);
+	assert.throws(
+		() =>
+			resolveRealtimeTarget({
+				OPENAI_REALTIME_URL: url,
+				OPENAI_API_KEY: "openai-test-key",
+			}),
+		/OPENAI_REALTIME_PROXY_TOKEN/,
+	);
+});
+
+it("custom Realtime target rejects non-WebSocket and remote plaintext URLs", () => {
+	assert.throws(
+		() =>
+			resolveRealtimeTarget({
+				OPENAI_REALTIME_URL: "https://voice.example.test/v1/realtime",
+				OPENAI_REALTIME_PROXY_TOKEN: "proxy-test-token",
+			}),
+		/WebSocket URL/,
+	);
+	assert.throws(
+		() =>
+			resolveRealtimeTarget({
+				OPENAI_REALTIME_URL: "ws://voice.example.test/v1/realtime",
+				OPENAI_REALTIME_PROXY_TOKEN: "proxy-test-token",
+			}),
+		/secure WebSocket/,
+	);
 });
 
 it("the agent's Markdown reads as plain words in the panel", () => {

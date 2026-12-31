@@ -12,6 +12,10 @@ import {
 	pcm16ToBase64,
 	pcm16ToFloat32,
 } from "./audio.ts";
+import {
+	type PlaybackSegment,
+	playedAudioMilliseconds,
+} from "./playback-progress.ts";
 
 const TOKEN_PATH = "/x/junctionai.realtimevoice/token";
 const TARGET_RATE = 24_000;
@@ -22,15 +26,15 @@ type CallStatus = "idle" | "connecting" | "connected" | "ended" | "error";
 interface EngineHandlers {
 	onStatus(status: CallStatus, detail?: string): void;
 	onNotice(text: string): void;
-	onCallerLine(text: string): void;
 	onAssistantTurn(): void;
 	onAssistantDelta(text: string): void;
+	onAssistantDone(text: string): void;
 	onAgentSpeaking(speaking: boolean): void;
-	onCost(costDollars: number, durationMs: number): void;
+	onCost(costDollars: number | null, durationMs: number): void;
 	/** The server answered the call's first frame: whether a Pi agent is behind it. */
 	onBrain(brain: boolean, requested: boolean): void;
 	/**
-	 * The agent is working on Grok's question, has answered it, or the caller cut
+	 * The agent is working on the voice model's question, has answered it, or the caller cut
 	 * the question off (nothing will be spoken for it).
 	 */
 	onBrainState(state: "working" | "answered" | "dropped", text: string): void;
@@ -55,7 +59,7 @@ type RelayEvent = { type?: unknown } & Record<string, unknown>;
  * browsers cannot send headers on a WebSocket handshake, and the relay socket
  * echoes no subprotocols, so the URL token is the one supported door.
  */
-async function startGrokCall(
+async function startRealtimeCall(
 	handlers: EngineHandlers,
 	options: CallOptions,
 ): Promise<CallEngine | null> {
@@ -97,11 +101,21 @@ async function startGrokCall(
 	let muted = false;
 	let sessionReady = false;
 	let assistantTurnOpen = false;
+	let responseFinished = true;
 
 	const audioCtx = new AudioContext();
 	void audioCtx.resume();
 	let nextPlayAt = 0;
 	const activeSources = new Set<AudioBufferSourceNode>();
+	const playbackSpans = new Map<
+		string,
+		{
+			itemId: string;
+			contentIndex: number;
+			segments: PlaybackSegment[];
+		}
+	>();
+	let latestPlaybackKey: string | undefined;
 
 	let stream: MediaStream | undefined;
 	let source: MediaStreamAudioSourceNode | undefined;
@@ -117,6 +131,8 @@ async function startGrokCall(
 		}
 		activeSources.clear();
 		nextPlayAt = 0;
+		playbackSpans.clear();
+		latestPlaybackKey = undefined;
 	};
 
 	const teardownAudio = () => {
@@ -150,7 +166,11 @@ async function startGrokCall(
 		teardownAudio();
 	};
 
-	const scheduleChunk = (value: string) => {
+	const scheduleChunk = (
+		value: string,
+		itemId: string | undefined,
+		contentIndex: number | undefined,
+	) => {
 		let floats: Float32Array<ArrayBuffer>;
 		try {
 			floats = pcm16ToFloat32(base64ToPcm16(value));
@@ -165,12 +185,52 @@ async function startGrokCall(
 		src.connect(audioCtx.destination);
 		const now = audioCtx.currentTime;
 		if (nextPlayAt < now + 0.02) nextPlayAt = now + 0.02;
-		src.start(nextPlayAt);
+		const startAt = nextPlayAt;
+		const endAt = startAt + buffer.duration;
+		if (
+			itemId &&
+			typeof contentIndex === "number" &&
+			Number.isInteger(contentIndex)
+		) {
+			const key = `${itemId}\u0000${contentIndex}`;
+			const previous = playbackSpans.get(key);
+			playbackSpans.set(key, {
+				itemId,
+				contentIndex,
+				segments: [...(previous?.segments ?? []), { startAt, endAt }],
+			});
+			latestPlaybackKey = key;
+		}
+		src.start(startAt);
 		nextPlayAt += buffer.duration;
 		activeSources.add(src);
 		src.onended = () => {
 			activeSources.delete(src);
 		};
+	};
+
+	const reportPlaybackProgress = () => {
+		if (!latestPlaybackKey || socket.readyState !== WebSocket.OPEN) return;
+		const span = playbackSpans.get(latestPlaybackKey);
+		if (!span) return;
+		const playedMs = playedAudioMilliseconds(
+			span.segments,
+			audioCtx.currentTime,
+			responseFinished,
+		);
+		if (playedMs === null) return;
+		try {
+			socket.send(
+				JSON.stringify({
+					type: "relay.playback_progress",
+					item_id: span.itemId,
+					content_index: span.contentIndex,
+					played_ms: playedMs,
+				}),
+			);
+		} catch {
+			// Socket closing; the close handler finishes the call.
+		}
 	};
 
 	socket.onopen = () => {
@@ -272,7 +332,13 @@ async function startGrokCall(
 			case "response.output_audio.delta": {
 				if (typeof parsed.delta === "string") {
 					handlers.onAgentSpeaking(true);
-					scheduleChunk(parsed.delta);
+					scheduleChunk(
+						parsed.delta,
+						typeof parsed.item_id === "string" ? parsed.item_id : undefined,
+						typeof parsed.content_index === "number"
+							? parsed.content_index
+							: undefined,
+					);
 				}
 				break;
 			}
@@ -281,13 +347,15 @@ async function startGrokCall(
 				break;
 			}
 			case "input_audio_buffer.speech_started": {
-				// Caller interrupted: drop any queued reply audio immediately.
+				// Report the played prefix before dropping queued reply audio.
+				reportPlaybackProgress();
 				flushPlayback();
 				handlers.onAgentSpeaking(false);
 				break;
 			}
 			case "response.created": {
 				assistantTurnOpen = true;
+				responseFinished = false;
 				handlers.onAssistantTurn();
 				break;
 			}
@@ -301,21 +369,24 @@ async function startGrokCall(
 				}
 				break;
 			}
+			case "response.output_audio_transcription.done": {
+				if (typeof parsed.transcript === "string")
+					handlers.onAssistantDone(parsed.transcript);
+				break;
+			}
 			case "response.done": {
 				assistantTurnOpen = false;
+				responseFinished = true;
 				handlers.onAgentSpeaking(false);
 				break;
 			}
-			case "conversation.item.input_audio_transcription.completed": {
-				if (typeof parsed.transcript === "string" && parsed.transcript.trim()) {
-					handlers.onCallerLine(parsed.transcript.trim());
-				}
-				break;
-			}
-			case "openrouter.session.cost": {
+			case "relay.cost": {
 				const dollars = parsed.cost_dollars;
 				const durationMs = parsed.duration_ms;
-				if (typeof dollars === "number" && typeof durationMs === "number")
+				if (
+					(typeof dollars === "number" || dollars === null) &&
+					typeof durationMs === "number"
+				)
 					handlers.onCost(dollars, durationMs);
 				break;
 			}
@@ -403,7 +474,7 @@ function formatTime(seconds: number): string {
 	return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function GrokVoiceButton({ where }: ComposerButtonProps) {
+function RealtimeVoiceButton({ where }: ComposerButtonProps) {
 	const me = useMe();
 	const signedIn = me?.kind === "person";
 
@@ -415,6 +486,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 	const [agentSpeaking, setAgentSpeaking] = useState(false);
 	const [elapsed, setElapsed] = useState(0);
 	const [cost, setCost] = useState("");
+	const [assistantTranscript, setAssistantTranscript] = useState("");
 	const [brain, setBrain] = useState(false);
 	const [brainWorking, setBrainWorking] = useState(false);
 	const engineRef = useRef<CallEngine | null>(null);
@@ -456,27 +528,33 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 		setDetail("");
 		setNotice("");
 		setCost("");
+		setAssistantTranscript("");
 		setBrain(false);
 		setBrainWorking(false);
 		setOpen(true);
-		void startGrokCall(
+		void startRealtimeCall(
 			{
 				onStatus: (next, text) => {
 					setStatus(next);
 					setDetail(text ?? "");
 				},
 				onNotice: (text) => setNotice(text),
-				onCallerLine: () => {},
-				onAssistantTurn: () => {},
-				onAssistantDelta: () => {},
+				onAssistantTurn: () => setAssistantTranscript(""),
+				onAssistantDelta: (text) =>
+					setAssistantTranscript((previous) => previous + text),
+				onAssistantDone: setAssistantTranscript,
 				onAgentSpeaking: setAgentSpeaking,
 				onCost: (dollars, durationMs) =>
-					setCost(`$${dollars.toFixed(4)} · ${Math.round(durationMs / 1000)}s`),
+					setCost(
+						dollars === null
+							? `Unavailable · ${Math.round(durationMs / 1000)}s`
+							: `~$${dollars.toFixed(4)} · ${Math.round(durationMs / 1000)}s estimate`,
+					),
 				onBrain: (on, requested) => {
 					setBrain(on);
 					if (requested && !on)
 						setNotice(
-							"Pi isn't available for this session; Gemini answers alone. Start the call from a session you can send in.",
+							"Pi isn't available for this session; Realtime voice answers alone. Start the call from a session you can send in.",
 						);
 				},
 				onBrainState: (state) => {
@@ -504,6 +582,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 		setMuted(false);
 		setAgentSpeaking(false);
 		setCost("");
+		setAssistantTranscript("");
 		setBrain(false);
 		setBrainWorking(false);
 	};
@@ -552,7 +631,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 	return (
 		<span style={{ display: "inline-flex", alignItems: "center" }}>
 			{open ? (
-				<div aria-label="Gemini Live call" role="dialog" style={drawerStyle}>
+				<div aria-label="Realtime voice call" role="dialog" style={drawerStyle}>
 					<div
 						style={{
 							display: "flex",
@@ -585,7 +664,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 													: "#6b7280",
 								}}
 							/>
-							<span>Gemini Live</span>
+							<span>Realtime voice</span>
 						</div>
 						<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
 							{status === "connected" ? (
@@ -599,7 +678,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 								</span>
 							) : null}
 							<button
-								aria-label="Close Gemini Live panel"
+								aria-label="Close Realtime voice panel"
 								onClick={() => setOpen(false)}
 								title={
 									active ? "Hide the panel; the call stays active" : "Close"
@@ -612,7 +691,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 					</div>
 
 					<div style={{ color: "var(--semantic-color-text-secondary)" }}>
-						<strong>Google · gemini-live-1</strong> · real-time speech-to-speech
+						<strong>Realtime API</strong> · speech-to-speech
 						{status === "connected" ? (
 							<span
 								style={{
@@ -622,7 +701,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 								title={
 									brain
 										? "Requests needing information, tools, or actions go to this session's Pi agent"
-										: "Gemini answers alone; start the call from a session's composer to use Pi"
+										: "Realtime voice answers alone; start the call from a session's composer to use Pi"
 								}
 							>
 								· {brain ? "Pi brain on" : "Pi brain off"}
@@ -685,7 +764,19 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 								fontFamily: "monospace",
 							}}
 						>
-							Session: {cost}
+							Usage: {cost}
+						</div>
+					) : null}
+					{assistantTranscript ? (
+						<div
+							aria-live="polite"
+							style={{
+								maxBlockSize: 120,
+								overflowY: "auto",
+								whiteSpace: "pre-wrap",
+							}}
+						>
+							{assistantTranscript}
 						</div>
 					) : null}
 
@@ -715,11 +806,15 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 								onClick={start}
 								style={{ inlineSize: "100%" }}
 								title={
-									signedIn ? "Start a Gemini Live call" : "Sign in to use voice"
+									signedIn
+										? "Start a Realtime voice call"
+										: "Sign in to use voice"
 								}
 								type="button"
 							>
-								{signedIn ? "Start Gemini Live Call" : "Sign in to use voice"}
+								{signedIn
+									? "Start Realtime Voice Call"
+									: "Sign in to use voice"}
 							</button>
 						)}
 					</div>
@@ -728,8 +823,8 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 			<button
 				aria-label={
 					active
-						? "Gemini Live call active, open panel"
-						: "Start Gemini Live call"
+						? "Realtime voice call active, open panel"
+						: "Start Realtime voice call"
 				}
 				aria-pressed={active || open}
 				disabled={busy}
@@ -752,9 +847,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 					color: active ? "#10b981" : "#3b82f6",
 					cursor: busy ? "wait" : "pointer",
 				}}
-				title={
-					active ? "Gemini Live Active · gemini-live-1" : "Start Gemini Live"
-				}
+				title={active ? "Realtime voice active" : "Start Realtime voice"}
 				type="button"
 			>
 				<SoundwaveIcon active={active} />
@@ -767,6 +860,6 @@ export default defineFacet((_host, self) => {
 	composerPart(self, {
 		slot: "controls",
 		part: "junctionai.realtimevoice.button",
-		component: GrokVoiceButton,
+		component: RealtimeVoiceButton,
 	});
 });
