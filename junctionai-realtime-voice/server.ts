@@ -32,14 +32,21 @@ import {
 	ANSWER_WAIT_FALLBACK,
 	ASK_PI_AGENT,
 	answerAfter,
-	askPiAgentTool,
+	askPiAgentDeclaration,
 	BRAIN_POLL_MS,
 	BRAIN_TIMEOUT_MS,
 	IDLE_WAIT_MS,
 	instructions,
 	parseQuestion,
-	toolOutput,
 } from "./brain.ts";
+import {
+	buildAudioInputFrame,
+	buildSetupFrame,
+	buildToolResponseFrame,
+	GEMINI_LIVE_MODEL,
+	GEMINI_LIVE_URL,
+	parseGeminiServerMessage,
+} from "./gemini-protocol.ts";
 import { realtimeVoicePlugin } from "./plugin.ts";
 import {
 	MAX_CLIENT_FRAME_BYTES,
@@ -47,8 +54,6 @@ import {
 	validateStartFrame,
 } from "./relay-protocol.ts";
 
-const REALTIME_URL = "wss://openrouter.ai/api/alpha/realtime";
-const MODEL = "x-ai/grok-voice";
 const CONNECT_TIMEOUT_MS = 20_000;
 const ACCESS_TIMEOUT_MS = 10_000;
 
@@ -59,16 +64,14 @@ interface Brain {
 	name: string;
 }
 
-/** A tool call Grok made, waiting for its answer and for the response that holds it to end. */
+/** A tool call Gemini made, waiting for the Pi agent's answer. */
 interface PendingCall {
-	callId: string;
+	id: string;
+	name: string;
 	question: string | null;
-	responseDone: boolean;
-	asked: boolean;
-	answer: string | null;
 }
 
-function findOpenRouterSecretRef(): { thing: ThingId; token: string } | null {
+function findGoogleSecretRef(): { thing: ThingId; token: string } | null {
 	const paths = [
 		join(homedir(), ".local/share/pi/pis/stage/server/store.sqlite"),
 		join(homedir(), ".local/share/pi/pis/default/server/store.sqlite"),
@@ -81,9 +84,7 @@ function findOpenRouterSecretRef(): { thing: ThingId; token: string } | null {
 				.prepare(
 					' SELECT provider, token FROM "pi.providers.model-providers:pi.providers.model-providers" WHERE providerType = ? AND token != ? LIMIT 1',
 				)
-				.get("openrouter", "") as
-				| { provider?: string; token?: string }
-				| undefined;
+				.get("google", "") as { provider?: string; token?: string } | undefined;
 			if (row?.provider && row.token)
 				return { thing: row.provider as ThingId, token: row.token };
 		} catch {
@@ -112,8 +113,8 @@ function decodeSecret(bytes: Uint8Array): string | null {
 	}
 }
 
-async function openRouterKey(ctx: Ctx): Promise<string | null> {
-	const ref = findOpenRouterSecretRef();
+async function googleKey(ctx: Ctx): Promise<string | null> {
+	const ref = findGoogleSecretRef();
 	if (!ref) return null;
 	try {
 		const secrets = await ctx.get(Secrets, {});
@@ -162,29 +163,6 @@ function sendError(socket: WebSocketHandle, message: string): void {
 	if (socket.readyState !== WebSocket.OPEN) return;
 	socket.send(JSON.stringify({ type: "relay.error", message }));
 	socket.close(1011, "realtime setup failed");
-}
-
-function sessionUpdate(brain: boolean): string {
-	return JSON.stringify({
-		type: "session.update",
-		session: {
-			type: "realtime",
-			instructions: instructions(brain),
-			output_modalities: ["audio"],
-			audio: {
-				input: {
-					format: { type: "audio/pcm", rate: 24_000 },
-					turn_detection: { type: "server_vad" },
-					transcription: {},
-				},
-				output: { format: { type: "audio/pcm", rate: 24_000 } },
-			},
-			tools: [askPiAgentTool()],
-			// Without a session behind the call there is nothing the tool could
-			// ask; Grok then answers alone instead of calling it for nothing.
-			tool_choice: brain ? "auto" : "none",
-		},
-	});
 }
 
 /**
@@ -323,12 +301,17 @@ const realtimeSocket =
 		let timeout: NodeJS.Timeout | undefined;
 		let settled = false;
 		let started = false;
+		let upstreamOpen = false;
+		let brainResolved = false;
+		let setupSent = false;
+		let configured = false;
+		let turnOpen = false;
 		let brain: Brain | null = null;
-		let pending: PendingCall | undefined;
+		const pendingCalls = new Map<string, PendingCall>();
 		const clean = () => {
 			if (settled) return;
 			settled = true;
-			pending = undefined;
+			pendingCalls.clear();
 			if (timeout) clearTimeout(timeout);
 			if (activeByPerson.get(owner) === client) activeByPerson.delete(owner);
 			if (
@@ -346,42 +329,45 @@ const realtimeSocket =
 			if (!settled && client.readyState === WebSocket.OPEN)
 				client.send(JSON.stringify(event));
 		};
-		const sendSessionUpdate = () => {
-			if (upstream?.readyState === WebSocket.OPEN)
-				upstream.send(sessionUpdate(brain !== null));
+		/** Gemini accepts `setup` exactly once as the first upstream frame. */
+		const maybeSendSetup = () => {
+			if (
+				setupSent ||
+				!upstreamOpen ||
+				!brainResolved ||
+				upstream?.readyState !== WebSocket.OPEN
+			)
+				return;
+			setupSent = true;
+			upstream.send(
+				JSON.stringify(
+					buildSetupFrame({
+						model: GEMINI_LIVE_MODEL,
+						brain: brain !== null,
+						instructionsText: instructions(brain !== null),
+						toolDeclaration: askPiAgentDeclaration(),
+					}),
+				),
+			);
 		};
 
-		/** Hands a finished tool call back to Grok once both its answer and its response are in. */
-		const flushCall = () => {
-			const call = pending;
-			if (!call || !call.responseDone || call.answer === null) return;
-			pending = undefined;
-			if (upstream?.readyState !== WebSocket.OPEN) return;
-			upstream.send(
-				JSON.stringify({
-					type: "conversation.item.create",
-					item: {
-						type: "function_call_output",
-						call_id: call.callId,
-						output: toolOutput(call.answer),
-					},
-				}),
-			);
-			upstream.send(JSON.stringify({ type: "response.create" }));
-		};
-		/** Answers one tool call: through the brain when there is one, else with why not. */
-		const resolveCall = async () => {
-			const call = pending;
-			if (!call || call.asked) return;
-			call.asked = true;
-			if (call.question === null) {
-				call.answer = ANSWER_UNREADABLE;
-				flushCall();
+		/** Answers one Gemini tool call: through the brain when there is one, else with why not. */
+		const resolveCall = async (call: PendingCall) => {
+			const sendResponse = (answer: string) => {
+				if (!pendingCalls.has(call.id)) return;
+				pendingCalls.delete(call.id);
+				if (upstream?.readyState === WebSocket.OPEN) {
+					upstream.send(
+						JSON.stringify(buildToolResponseFrame(call.id, call.name, answer)),
+					);
+				}
+			};
+			if (call.name !== ASK_PI_AGENT || call.question === null) {
+				sendResponse(ANSWER_UNREADABLE);
 				return;
 			}
 			if (brain === null) {
-				call.answer = ANSWER_NO_BRAIN;
-				flushCall();
+				sendResponse(ANSWER_NO_BRAIN);
 				return;
 			}
 			sendToClient({
@@ -394,7 +380,7 @@ const realtimeSocket =
 				answer = await askBrain(
 					runtime.value.host,
 					brain,
-					call.callId,
+					call.id,
 					call.question,
 					ctx,
 				);
@@ -402,14 +388,11 @@ const realtimeSocket =
 				answer = ANSWER_REFUSED;
 			}
 			if (settled) return;
-			// The answer is shown when it comes, even for a call the caller cut
-			// off meanwhile; only an uncutoff one is handed to Grok to speak.
+			// Show the answer even if the caller cancelled the tool call meanwhile.
 			sendToClient({ type: "relay.brain", state: "answered", text: answer });
-			if (pending !== call) return;
-			call.answer = answer;
-			flushCall();
+			sendResponse(answer);
 		};
-		/** The call's first frame named its brain (or not): checked, then Grok is told. */
+		/** The call's first frame named its brain (or not): checked, then Gemini is configured. */
 		const begin = async (sessionId: string | null) => {
 			let behind: Brain | null = null;
 			if (sessionId !== null) {
@@ -423,7 +406,8 @@ const realtimeSocket =
 			}
 			if (settled) return;
 			brain = behind;
-			sendSessionUpdate();
+			brainResolved = true;
+			maybeSendSetup();
 			sendToClient({
 				type: "relay.ready",
 				brain: behind !== null,
@@ -451,7 +435,7 @@ const realtimeSocket =
 					void begin(start.session);
 					return;
 				}
-				// An older page bundle opens with audio alone: the call runs on Grok only.
+				// An older page bundle opens with audio alone: the call runs on Gemini only.
 				if (!validateClientFrame(text).ok) {
 					sendError(
 						client,
@@ -471,112 +455,139 @@ const realtimeSocket =
 				clean();
 				return;
 			}
-			if (upstream?.readyState === WebSocket.OPEN) upstream.send(text);
+			if (configured && upstream?.readyState === WebSocket.OPEN) {
+				upstream.send(JSON.stringify(buildAudioInputFrame(check.audio)));
+			}
 		});
 
-		const key = await openRouterKey(ctx);
+		const key = await googleKey(ctx);
 		if (settled || client.readyState !== WebSocket.OPEN) return;
 		if (!key) {
 			sendError(
 				client,
-				"OpenRouter credential is unavailable from Pi Roam's provider vault.",
+				"Google Gemini credential is unavailable from Pi Roam's provider vault.",
 			);
 			clean();
 			return;
 		}
 
-		const url = new URL(REALTIME_URL);
-		url.searchParams.set("model", MODEL);
 		try {
 			// The credential is used only inside these server-side handshake headers;
 			// it is never relayed to the browser or logged.
-			upstream = new WebSocket(url, {
-				headers: { Authorization: `Bearer ${key}` },
+			upstream = new WebSocket(GEMINI_LIVE_URL, {
+				headers: { "x-goog-api-key": key },
 				maxPayload: 1024 * 1024,
 			});
 		} catch {
-			sendError(client, "Could not open the OpenRouter Realtime connection.");
+			sendError(client, "Could not open the Gemini Live connection.");
 			clean();
 			return;
 		}
 
-		let configured = false;
 		timeout = setTimeout(() => {
 			if (!configured) {
-				sendError(
-					client,
-					"OpenRouter Realtime did not finish connecting in time.",
-				);
+				sendError(client, "Gemini Live did not finish connecting in time.");
 				clean();
 			}
 		}, CONNECT_TIMEOUT_MS);
 
 		upstream.on("open", () => {
-			sendSessionUpdate();
+			upstreamOpen = true;
+			maybeSendSetup();
 		});
 
 		upstream.on("message", (data) => {
-			const message = textFromRaw(data);
-			let event: {
-				type?: unknown;
-				call_id?: unknown;
-				name?: unknown;
-				arguments?: unknown;
-				response?: { status?: unknown } | null;
-			} | null = null;
-			try {
-				event = JSON.parse(message);
-			} catch {
-				// Relay provider frames unchanged; the browser treats them as protocol noise.
-			}
-			const type = typeof event?.type === "string" ? event.type : "";
-			if (type === "session.updated") {
-				configured = true;
-				if (timeout) clearTimeout(timeout);
-			}
-			if (type === "error" && !configured) {
-				if (timeout) clearTimeout(timeout);
-				sendError(
-					client,
-					"OpenRouter Realtime rejected the session setup. Check model access and account balance.",
-				);
-				clean();
-				return;
-			}
-			if (type === "response.function_call_arguments.done") {
-				// Grok asked for the brain. The browser hears of it through relay.brain.
-				if (typeof event?.call_id === "string") {
-					pending = {
-						callId: event.call_id,
-						question:
-							event.name === ASK_PI_AGENT
-								? parseQuestion(event.arguments)
-								: null,
-						responseDone: false,
-						asked: false,
-						answer: null,
-					};
-					void resolveCall();
-				}
-				return;
-			}
-			if (type === "response.done") {
-				if (pending && !pending.responseDone) {
-					if (event?.response?.status === "completed") {
-						pending.responseDone = true;
-						flushCall();
-					} else {
-						// Cancelled (the caller barged in): nothing is spoken for it,
-						// the panel stops waiting, and the answer, if the agent gives
-						// one, is still shown and stays in the session's transcript.
-						const cut = pending;
-						pending = undefined;
-						if (cut.asked && cut.question !== null && brain !== null)
-							sendToClient({ type: "relay.brain", state: "dropped" });
+			const actions = parseGeminiServerMessage(textFromRaw(data));
+			for (const action of actions) {
+				switch (action.kind) {
+					case "ready": {
+						configured = true;
+						if (timeout) clearTimeout(timeout);
+						sendToClient({ type: "session.updated" });
+						break;
+					}
+					case "interrupted": {
+						turnOpen = false;
+						sendToClient({ type: "input_audio_buffer.speech_started" });
+						sendToClient({ type: "response.done" });
+						break;
+					}
+					case "input_transcript": {
+						sendToClient({
+							type: "conversation.item.input_audio_transcription.completed",
+							transcript: action.text,
+						});
+						break;
+					}
+					case "audio": {
+						if (!turnOpen) {
+							turnOpen = true;
+							sendToClient({ type: "response.created" });
+						}
+						sendToClient({
+							type: "response.output_audio.delta",
+							delta: action.data,
+						});
+						break;
+					}
+					case "output_transcript": {
+						if (!turnOpen) {
+							turnOpen = true;
+							sendToClient({ type: "response.created" });
+						}
+						sendToClient({
+							type: "response.output_audio_transcription.delta",
+							delta: action.text,
+						});
+						break;
+					}
+					case "turn_complete": {
+						turnOpen = false;
+						sendToClient({ type: "response.output_audio.done" });
+						sendToClient({ type: "response.done" });
+						break;
+					}
+					case "tool_call": {
+						for (const call of action.calls) {
+							const pending: PendingCall = {
+								id: call.id,
+								name: call.name,
+								question:
+									call.name === ASK_PI_AGENT ? parseQuestion(call.args) : null,
+							};
+							pendingCalls.set(pending.id, pending);
+							void resolveCall(pending);
+						}
+						break;
+					}
+					case "tool_cancel": {
+						for (const id of action.ids) {
+							const cut = pendingCalls.get(id);
+							pendingCalls.delete(id);
+							if (cut && cut.question !== null && brain !== null) {
+								sendToClient({ type: "relay.brain", state: "dropped" });
+							}
+						}
+						break;
+					}
+					case "error": {
+						if (!configured) {
+							if (timeout) clearTimeout(timeout);
+							sendError(
+								client,
+								"Gemini Live rejected the session setup. Check model access and API key permissions.",
+							);
+							clean();
+							return;
+						}
+						sendToClient({
+							type: "error",
+							error: { message: "Gemini Live reported an error." },
+						});
+						break;
 					}
 				}
 			}
-			if (client.readyState === WebSocket.OPEN) client.send(message);
 		});
 
 		upstream.on("unexpected-response", (_request, response) => {
@@ -584,25 +595,25 @@ const realtimeSocket =
 			const status = response.statusCode;
 			const accessHint =
 				status === 401 || status === 403
-					? " Check realtime access, region, and account balance."
+					? " Check Gemini API key access, billing, and region."
 					: "";
 			sendError(
 				client,
-				`OpenRouter rejected the Realtime connection (HTTP ${status ?? "unknown"}).${accessHint}`,
+				`Gemini Live rejected the connection (HTTP ${status ?? "unknown"}).${accessHint}`,
 			);
 			clean();
 		});
 
 		upstream.on("error", () => {
 			if (timeout) clearTimeout(timeout);
-			sendError(client, "OpenRouter Realtime connection failed.");
+			sendError(client, "Gemini Live connection failed.");
 			clean();
 		});
 
 		upstream.on("close", () => {
 			if (timeout) clearTimeout(timeout);
 			if (!settled && client.readyState === WebSocket.OPEN)
-				client.close(1000, "OpenRouter session ended");
+				client.close(1000, "Gemini Live session ended");
 			clean();
 		});
 	};

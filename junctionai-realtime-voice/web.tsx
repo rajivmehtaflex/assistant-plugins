@@ -12,20 +12,12 @@ import {
 	pcm16ToBase64,
 	pcm16ToFloat32,
 } from "./audio.ts";
-import { plainText } from "./brain.ts";
 
 const TOKEN_PATH = "/x/junctionai.realtimevoice/token";
 const TARGET_RATE = 24_000;
 const CAPTURE_SAMPLES = 4096;
-const MAX_LINES = 80;
 
 type CallStatus = "idle" | "connecting" | "connected" | "ended" | "error";
-
-interface TranscriptLine {
-	id: number;
-	speaker: "caller" | "assistant" | "brain";
-	text: string;
-}
 
 interface EngineHandlers {
 	onStatus(status: CallStatus, detail?: string): void;
@@ -421,15 +413,11 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 	const [notice, setNotice] = useState("");
 	const [muted, setMuted] = useState(false);
 	const [agentSpeaking, setAgentSpeaking] = useState(false);
-	const [lines, setLines] = useState<TranscriptLine[]>([]);
 	const [elapsed, setElapsed] = useState(0);
 	const [cost, setCost] = useState("");
 	const [brain, setBrain] = useState(false);
 	const [brainWorking, setBrainWorking] = useState(false);
 	const engineRef = useRef<CallEngine | null>(null);
-	const lineIdRef = useRef(0);
-	const assistantBubbleRef = useRef<number | null>(null);
-	const scrollRef = useRef<HTMLDivElement | null>(null);
 
 	const busy = status === "connecting";
 	const active = busy || status === "connected";
@@ -456,21 +444,6 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 		return () => window.clearInterval(timer);
 	}, [status]);
 
-	useEffect(() => {
-		const element = scrollRef.current;
-		if (element) element.scrollTop = element.scrollHeight;
-	}, [lines, open]);
-
-	const appendLine = (speaker: TranscriptLine["speaker"], text: string) => {
-		lineIdRef.current += 1;
-		const id = lineIdRef.current;
-		if (speaker === "assistant") assistantBubbleRef.current = id;
-		setLines((prev) => [
-			...prev.slice(-(MAX_LINES - 1)),
-			{ id, speaker, text },
-		]);
-	};
-
 	const start = () => {
 		if (!signedIn) return;
 		// A failed or disconnected call leaves its engine behind; clear it so the
@@ -482,12 +455,9 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 		setStatus("connecting");
 		setDetail("");
 		setNotice("");
-		setLines([]);
 		setCost("");
 		setBrain(false);
 		setBrainWorking(false);
-		lineIdRef.current = 0;
-		assistantBubbleRef.current = null;
 		setOpen(true);
 		void startGrokCall(
 			{
@@ -496,17 +466,9 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 					setDetail(text ?? "");
 				},
 				onNotice: (text) => setNotice(text),
-				onCallerLine: (text) => appendLine("caller", text),
-				onAssistantTurn: () => appendLine("assistant", ""),
-				onAssistantDelta: (text) => {
-					const id = assistantBubbleRef.current;
-					if (id === null) return;
-					setLines((prev) =>
-						prev.map((line) =>
-							line.id === id ? { ...line, text: line.text + text } : line,
-						),
-					);
-				},
+				onCallerLine: () => {},
+				onAssistantTurn: () => {},
+				onAssistantDelta: () => {},
 				onAgentSpeaking: setAgentSpeaking,
 				onCost: (dollars, durationMs) =>
 					setCost(`$${dollars.toFixed(4)} · ${Math.round(durationMs / 1000)}s`),
@@ -514,13 +476,11 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 					setBrain(on);
 					if (requested && !on)
 						setNotice(
-							"Pi isn't available for this session; Grok answers alone. Start the call from a session you can send in.",
+							"Pi isn't available for this session; Gemini answers alone. Start the call from a session you can send in.",
 						);
 				},
-				onBrainState: (state, text) => {
+				onBrainState: (state) => {
 					setBrainWorking(state === "working");
-					if (state === "answered" && text)
-						appendLine("brain", plainText(text));
 				},
 			},
 			{ session: where.session },
@@ -543,11 +503,9 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 		setNotice("");
 		setMuted(false);
 		setAgentSpeaking(false);
-		setLines([]);
 		setCost("");
 		setBrain(false);
 		setBrainWorking(false);
-		assistantBubbleRef.current = null;
 	};
 
 	const toggleMute = () => {
@@ -578,12 +536,14 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 		zIndex: 60,
 		inlineSize: 340,
 		maxInlineSize: "calc(100vw - 32px)",
-		padding: 12,
-		borderRadius: 12,
-		border: "1px solid var(--semantic-color-border-secondary)",
-		background: "var(--semantic-color-background-primary)",
-		color: "var(--semantic-color-text-primary)",
-		boxShadow: "0 12px 32px rgba(0,0,0,0.35)",
+		padding: 14,
+		borderRadius: 14,
+		border:
+			"1px solid var(--semantic-color-border-secondary, rgba(128,128,128,0.28))",
+		background: "var(--semantic-color-background-primary, Canvas)",
+		color: "var(--semantic-color-text-primary, CanvasText)",
+		boxShadow: "0 14px 36px rgba(0,0,0,0.45)",
+		backdropFilter: "blur(12px)",
 		display: "grid",
 		gap: 10,
 		fontSize: 12,
@@ -592,7 +552,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 	return (
 		<span style={{ display: "inline-flex", alignItems: "center" }}>
 			{open ? (
-				<div aria-label="Grok Voice call" role="dialog" style={drawerStyle}>
+				<div aria-label="Gemini Live call" role="dialog" style={drawerStyle}>
 					<div
 						style={{
 							display: "flex",
@@ -625,7 +585,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 													: "#6b7280",
 								}}
 							/>
-							<span>Grok Voice</span>
+							<span>Gemini Live</span>
 						</div>
 						<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
 							{status === "connected" ? (
@@ -639,7 +599,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 								</span>
 							) : null}
 							<button
-								aria-label="Close Grok Voice panel"
+								aria-label="Close Gemini Live panel"
 								onClick={() => setOpen(false)}
 								title={
 									active ? "Hide the panel; the call stays active" : "Close"
@@ -652,8 +612,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 					</div>
 
 					<div style={{ color: "var(--semantic-color-text-secondary)" }}>
-						<strong>OpenRouter · x-ai/grok-voice</strong> · real-time
-						speech-to-speech
+						<strong>Google · gemini-live-1</strong> · real-time speech-to-speech
 						{status === "connected" ? (
 							<span
 								style={{
@@ -663,7 +622,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 								title={
 									brain
 										? "Requests needing information, tools, or actions go to this session's Pi agent"
-										: "Grok answers alone; start the call from a session's composer to use Pi"
+										: "Gemini answers alone; start the call from a session's composer to use Pi"
 								}
 							>
 								· {brain ? "Pi brain on" : "Pi brain off"}
@@ -719,45 +678,6 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 						</div>
 					) : null}
 
-					{lines.length > 0 ? (
-						<div style={{ display: "grid", gap: 4 }}>
-							<div style={{ color: "var(--semantic-color-text-secondary)" }}>
-								Transcript
-							</div>
-							<div
-								ref={scrollRef}
-								style={{
-									maxBlockSize: 180,
-									overflowY: "auto",
-									padding: "6px 8px",
-									border: "1px solid var(--semantic-color-border-secondary)",
-									borderRadius: 6,
-									display: "grid",
-									gap: 4,
-									alignContent: "start",
-								}}
-							>
-								{lines.map((line) => (
-									<div key={line.id}>
-										<strong
-											style={{
-												color: line.speaker === "brain" ? "#f59e0b" : undefined,
-											}}
-										>
-											{line.speaker === "caller"
-												? "You"
-												: line.speaker === "brain"
-													? "Pi"
-													: "Grok"}
-											{": "}
-										</strong>
-										{line.text}
-									</div>
-								))}
-							</div>
-						</div>
-					) : null}
-
 					{cost ? (
 						<div
 							style={{
@@ -795,11 +715,11 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 								onClick={start}
 								style={{ inlineSize: "100%" }}
 								title={
-									signedIn ? "Start a Grok Voice call" : "Sign in to use voice"
+									signedIn ? "Start a Gemini Live call" : "Sign in to use voice"
 								}
 								type="button"
 							>
-								{signedIn ? "Start Grok Voice Call" : "Sign in to use voice"}
+								{signedIn ? "Start Gemini Live Call" : "Sign in to use voice"}
 							</button>
 						)}
 					</div>
@@ -808,8 +728,8 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 			<button
 				aria-label={
 					active
-						? "Grok Voice call active, open panel"
-						: "Start Grok Voice call"
+						? "Gemini Live call active, open panel"
+						: "Start Gemini Live call"
 				}
 				aria-pressed={active || open}
 				disabled={busy}
@@ -833,7 +753,7 @@ function GrokVoiceButton({ where }: ComposerButtonProps) {
 					cursor: busy ? "wait" : "pointer",
 				}}
 				title={
-					active ? "Grok Voice Active · x-ai/grok-voice" : "Start Grok Voice"
+					active ? "Gemini Live Active · gemini-live-1" : "Start Gemini Live"
 				}
 				type="button"
 			>

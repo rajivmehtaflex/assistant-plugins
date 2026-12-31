@@ -1,7 +1,7 @@
 {
 	"name": "junctionai-realtime-voice",
 	"version": "0.1.0",
-	"description": "A direct OpenRouter Grok Voice speech-to-speech assistant for Pi Roam.",
+	"description": "A direct Google Gemini Live (gemini-live-1) speech-to-speech assistant for Pi Roam.",
 	"keywords": [
 		"pi-roam-plugin"
 	],

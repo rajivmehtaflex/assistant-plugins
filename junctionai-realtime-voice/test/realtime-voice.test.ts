@@ -11,13 +11,20 @@ import {
 	ANSWER_NO_BRAIN,
 	ASK_PI_AGENT,
 	answerAfter,
-	askPiAgentTool,
+	askPiAgentDeclaration,
 	instructions,
 	MAX_QUESTION_CHARS,
 	parseQuestion,
 	plainText,
 	toolOutput,
 } from "../brain.ts";
+import {
+	buildAudioInputFrame,
+	buildSetupFrame,
+	buildToolResponseFrame,
+	GEMINI_LIVE_MODEL,
+	parseGeminiServerMessage,
+} from "../gemini-protocol.ts";
 import { validateClientFrame, validateStartFrame } from "../relay-protocol.ts";
 
 it("downsamples 48 kHz to 24 kHz by averaging sample pairs", () => {
@@ -139,10 +146,14 @@ it("relay rejects malformed start frames and unsafe session ids", () => {
 	);
 });
 
-it("brain call arguments become one trimmed question", () => {
+it("brain call arguments accept JSON strings and plain objects", () => {
 	assert.equal(
 		parseQuestion(JSON.stringify({ question: "  list my MCP servers " })),
 		"list my MCP servers",
+	);
+	assert.equal(
+		parseQuestion({ question: "  check git status " }),
+		"check git status",
 	);
 	assert.equal(parseQuestion("not json"), null);
 	assert.equal(parseQuestion(JSON.stringify({ question: 7 })), null);
@@ -185,12 +196,98 @@ it("the tool output and the session instructions follow the brain state", () => 
 	assert.deepEqual(JSON.parse(toolOutput(ANSWER_NO_BRAIN)), {
 		answer: ANSWER_NO_BRAIN,
 	});
-	const tool = askPiAgentTool();
-	assert.equal(tool.type, "function");
+	const tool = askPiAgentDeclaration();
 	assert.equal(tool.name, ASK_PI_AGENT);
+	assert.equal(tool.parameters.type, "OBJECT");
+	assert.deepEqual(tool.parameters.required, ["question"]);
 	assert.ok(instructions(true).includes(ASK_PI_AGENT));
 	assert.ok(!instructions(false).includes(ASK_PI_AGENT));
 	assert.ok(instructions(false).includes("no access"));
+});
+
+it("gemini setup, audio input, and tool response builders match BidiGenerateContent", () => {
+	const withBrain = buildSetupFrame({
+		brain: true,
+		instructionsText: "hi",
+		toolDeclaration: askPiAgentDeclaration(),
+	}) as { setup: Record<string, unknown> };
+	assert.equal(withBrain.setup.model, GEMINI_LIVE_MODEL);
+	assert.ok(Array.isArray(withBrain.setup.tools));
+
+	const withoutBrain = buildSetupFrame({
+		brain: false,
+		instructionsText: "hi",
+		toolDeclaration: askPiAgentDeclaration(),
+	}) as { setup: Record<string, unknown> };
+	assert.equal(withoutBrain.setup.tools, undefined);
+
+	assert.deepEqual(buildAudioInputFrame("AQID"), {
+		realtimeInput: {
+			audio: { mimeType: "audio/pcm;rate=24000", data: "AQID" },
+		},
+	});
+
+	assert.deepEqual(buildToolResponseFrame("call-1", ASK_PI_AGENT, "done"), {
+		toolResponse: {
+			functionResponses: [
+				{ id: "call-1", name: ASK_PI_AGENT, response: { answer: "done" } },
+			],
+		},
+	});
+});
+
+it("gemini server message parser translates setup, audio, transcripts, barge-in, and tool calls", () => {
+	assert.deepEqual(parseGeminiServerMessage('{"setupComplete":{}}'), [
+		{ kind: "ready" },
+	]);
+	assert.deepEqual(
+		parseGeminiServerMessage(
+			JSON.stringify({
+				serverContent: {
+					interrupted: true,
+					inputTranscription: { text: " hello " },
+					modelTurn: {
+						parts: [
+							{
+								inlineData: { mimeType: "audio/pcm;rate=24000", data: "AA==" },
+							},
+						],
+					},
+					outputTranscription: { text: "Hi there" },
+					turnComplete: true,
+				},
+			}),
+		),
+		[
+			{ kind: "interrupted" },
+			{ kind: "input_transcript", text: "hello" },
+			{ kind: "audio", data: "AA==" },
+			{ kind: "output_transcript", text: "Hi there" },
+			{ kind: "turn_complete" },
+		],
+	);
+	assert.deepEqual(
+		parseGeminiServerMessage(
+			JSON.stringify({
+				toolCall: {
+					functionCalls: [
+						{ id: "c1", name: ASK_PI_AGENT, args: { question: "who am i" } },
+					],
+				},
+				toolCallCancellation: { ids: ["c0"] },
+			}),
+		),
+		[
+			{
+				kind: "tool_call",
+				calls: [
+					{ id: "c1", name: ASK_PI_AGENT, args: { question: "who am i" } },
+				],
+			},
+			{ kind: "tool_cancel", ids: ["c0"] },
+		],
+	);
+	assert.deepEqual(parseGeminiServerMessage("not json"), []);
 });
 
 it("the agent's Markdown reads as plain words in the panel", () => {

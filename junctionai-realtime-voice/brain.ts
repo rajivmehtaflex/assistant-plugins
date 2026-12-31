@@ -1,11 +1,11 @@
 /**
- * The one tool Grok Voice gets: `ask_pi_agent`. Grok is the ears and mouth; the
- * Pi agent is the brain. When a request needs information, files, skills, MCP
- * servers, or actions, Grok calls this tool, the server places the question in
- * front of a session's agent (which runs the real tool calls) and hands the
- * final answer back for Grok to speak.
+ * The one tool Gemini Live gets: `ask_pi_agent`. Gemini is the ears and mouth;
+ * the Pi agent is the brain. When a request needs information, files, skills,
+ * MCP servers, or actions, Gemini calls this tool, the server places the
+ * question in front of a session's agent (which runs the real tool calls) and
+ * hands the final answer back for Gemini to speak.
  *
- * This module holds the pure pieces — the tool definition, parsing the call,
+ * This module holds the pure pieces — the tool declaration, parsing the call,
  * and finding the agent's answer — so the relay stays thin and testable.
  */
 
@@ -33,18 +33,17 @@ export function instructions(brain: boolean): string {
 		: "You are a helpful voice assistant. Speak naturally and keep answers concise. You have no access to the user's Pi Roam agent, files, or tools in this call: if asked about them, say so and suggest starting the call from a session's composer.";
 }
 
-/** The function tool declared to OpenRouter Realtime (relayed to xAI unchanged). */
-export function askPiAgentTool() {
+/** The function tool declared to Gemini Live (`BidiGenerateContent`). */
+export function askPiAgentDeclaration() {
 	return {
-		type: "function",
 		name: ASK_PI_AGENT,
 		description:
 			"Run a request with the user's Pi Roam agent, which holds their sessions, files, skills, MCP servers and tools. Use it for anything that needs information, lookups, or actions in Pi, and for questions about the user's Pi setup (tools, MCP servers, models). Pass the user's request word for word.",
 		parameters: {
-			type: "object",
+			type: "OBJECT" as const,
 			properties: {
 				question: {
-					type: "string",
+					type: "STRING" as const,
 					description: "The user's request, word for word.",
 				},
 			},
@@ -54,16 +53,17 @@ export function askPiAgentTool() {
 }
 
 /**
- * The question inside `response.function_call_arguments.done`'s `arguments`
- * (a JSON string), or `null` when it is not one.
+ * The question inside a tool call's arguments — either a parsed object (Gemini
+ * Live `functionCall.args`) or a JSON string — or `null` when invalid.
  */
 export function parseQuestion(arguments_: unknown): string | null {
-	if (typeof arguments_ !== "string") return null;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(arguments_);
-	} catch {
-		return null;
+	let parsed: unknown = arguments_;
+	if (typeof arguments_ === "string") {
+		try {
+			parsed = JSON.parse(arguments_);
+		} catch {
+			return null;
+		}
 	}
 	if (!parsed || typeof parsed !== "object") return null;
 	const question = (parsed as { question?: unknown }).question;
