@@ -30,6 +30,9 @@ whole suite.
 
 - **Editable Prompts** adds an editor for the latest prompt you sent in a Coding session. Sending an edit adds a new
   message, leaving the original transcript entry intact.
+- **Flow Visualizer** runs Python scripts under a live `sys.settrace` tracer (`run_with_flow`) and streams a sequence
+  diagram, call inspector, source context, event timeline, and live ticker into a modal viewer over WebSockets. Its
+  generalized `FlowEvent` schema and `RunEventBus` are ready for Node.js, Pi Roam agent flows, and Cloudflare Workers.
 - **MCP Apps** connects to Streamable HTTP MCP servers that advertise the `io.modelcontextprotocol/ui` extension. It
   renders `ui://` resources in sandboxed iframes and provides agent tools, server settings, and diagnostics.
 - **Hello Greetings** adds a deterministic greeting tool for India Standard Time and a `/hi-there <name>` prompt
@@ -129,7 +132,7 @@ pi-roam plugin install ./hello-greetings --yes
 pi-roam apply
 ```
 
-Replace `hello-greetings` with `acme-mcp-apps`, `adb-installer-plugin`, `editable-prompts`, `junctionai-ui`, `junctionai-voice`, or `sqlite-guestbook` to install another plugin.
+Replace `hello-greetings` with `acme-mcp-apps`, `adb-installer-plugin`, `editable-prompts`, `flow-visualizer`, `junctionai-ui`, `junctionai-voice`, or `sqlite-guestbook` to install another plugin.
 
 ## Development
 

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flow Visualizer</title>
+  <link rel="stylesheet" href="/x/codespace.flow-visualizer/flow-viewer.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="badge-icon">⇄</span>
+        <div>
+          <div class="title">Flow Visualizer</div>
+          <div id="run-meta" class="subtitle">Connecting to live stream…</div>
+        </div>
+      </div>
+      <div class="header-right">
+        <span id="ms-summary" class="mono-pill">0 events • 0.0 ms</span>
+        <span id="rec-pill" class="rec-pill rec-live">
+          <span class="rec-dot"></span>
+          <span id="rec-label">REC</span>
+        </span>
+      </div>
+    </header>
+
+    <div id="replay-bar" class="replay-bar" hidden>
+      <button id="replay-btn" class="replay-btn" type="button">▶ Replay</button>
+      <div id="replay-controls" class="replay-controls" hidden>
+        <button id="replay-pause" class="replay-btn small" type="button" title="Pause / resume">⏸</button>
+        <button id="replay-step" class="replay-btn small" type="button" title="Step one event">⏭</button>
+        <select id="replay-speed" class="replay-speed" title="Playback & live pacing speed">
+          <option value="0.5" selected>0.5×</option>
+          <option value="1">1×</option>
+          <option value="2">2×</option>
+        </select>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <section class="diagram-pane">
+        <div class="pane-head">Sequence Diagram</div>
+        <div id="diagram-scroll" class="diagram-scroll">
+          <svg id="seq-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </section>
+
+    </main>
+
+    <footer class="ticker">
+      <span class="ticker-tag">LIVE</span>
+      <span id="ticker-text" class="ticker-text">Waiting for execution events…</span>
+    </footer>
+  </div>
+  <script src="/x/codespace.flow-visualizer/flow-viewer.js"></script>
+</body>
+</html>

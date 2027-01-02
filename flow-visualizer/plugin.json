@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "codespace.flow-visualizer",
+	"version": "0.1.0",
+	"title": "Flow Visualizer",
+	"description": "Runs Python scripts under a live function-level tracer and streams sequence diagrams into a docked Flow Visualizer side panel.",
+	"requires": ["pi.sessions", "pi.transcript", "pi.harness"]
+}
