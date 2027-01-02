@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "codespace.adb-installer",
+	"version": "0.1.0",
+	"title": "Web APK Installer",
+	"description": "Wraps the WebUSB APK Installer UI in a Pi Roam plugin with an in-chat Open button and modal pop-up.",
+	"requires": ["pi.sessions", "pi.transcript", "pi.harness"]
+}

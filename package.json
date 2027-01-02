@@ -5,6 +5,7 @@
 	"type": "module",
 	"workspaces": [
 		"acme-mcp-apps",
+		"adb-installer-plugin",
 		"editable-prompts",
 		"hello-greetings",
 		"junctionai-ui",
@@ -15,6 +16,7 @@
 	"chord": {
 		"plugins": [
 			"acme-mcp-apps",
+			"adb-installer-plugin",
 			"editable-prompts",
 			"hello-greetings",
 			"junctionai-ui",

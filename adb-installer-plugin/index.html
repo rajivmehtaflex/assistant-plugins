@@ -1,0 +1,870 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Web APK Installer — WebUSB Android App Installer</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'light-primary': '#006972',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1CB5C4',
+        'light-on-primary-container': '#004147',
+        'light-secondary': '#006C49',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#6CF8BB',
+        'light-on-secondary-container': '#00714D',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#F7F9FF',
+        'light-on-background': '#171C21',
+        'light-surface': '#F7F9FF',
+        'light-surface-container-low': '#F0F4FB',
+        'light-surface-container': '#EAEEF5',
+        'light-surface-container-high': '#E4E8F0',
+        'light-surface-container-highest': '#DEE3EA',
+        'light-on-surface': '#171C21',
+        'light-on-surface-variant': '#3C494B',
+        'light-outline': '#6C797B',
+        'light-outline-variant': '#BCC9CB',
+        'dark-primary': '#54D8E7',
+        'dark-on-primary': '#00363C',
+        'dark-primary-container': '#1CB5C4',
+        'dark-on-primary-container': '#002327',
+        'dark-secondary': '#4EDEA3',
+        'dark-on-secondary': '#003824',
+        'dark-secondary-container': '#00A572',
+        'dark-on-secondary-container': '#002114',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#0F1419',
+        'dark-on-background': '#DEE3EA',
+        'dark-surface': '#0F1419',
+        'dark-surface-container-lowest': '#0A0F14',
+        'dark-surface-container-low': '#171C21',
+        'dark-surface-container': '#1B2025',
+        'dark-surface-container-high': '#252A30',
+        'dark-surface-container-highest': '#30353B',
+        'dark-on-surface': '#DEE3EA',
+        'dark-on-surface-variant': '#BCC9CB',
+        'dark-outline': '#869395',
+        'dark-outline-variant': '#3C494B',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'page-margin': '20px',
+      },
+      fontFamily: {
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'body': ['"Instrument Sans"', 'sans-serif'],
+        'label': ['"Instrument Sans"', 'sans-serif'],
+        'mono': ['"Spline Sans Mono"', 'monospace'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'headline-md': ['16px', { lineHeight: '22px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'headline-sm': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '17px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Spline+Sans+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    .hero-card-glow {
+      box-shadow: 0 0 24px -8px rgba(84, 216, 231, 0.30), inset 0 1px 0 0 rgba(84, 216, 231, 0.18);
+      background-image: linear-gradient(90deg, rgba(84, 216, 231, 0.08) 0%, rgba(27, 32, 37, 0) 60%);
+    }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+  <div class="min-h-screen flex flex-col bg-light-surface dark:bg-dark-surface">
+
+    <!-- Top Application Bar -->
+    <header class="w-full border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="w-9 h-9 rounded bg-light-primary dark:bg-dark-primary-container flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-[20px] text-light-on-primary dark:text-dark-on-primary-container" aria-hidden="true">usb</span>
+            </div>
+            <div class="flex flex-col">
+              <h1 class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Web APK Installer</h1>
+              <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">WebUSB Android App Installer</p>
+            </div>
+          </div>
+
+          <span id="api-status-badge" role="status" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container/25 border border-light-secondary dark:border-dark-secondary/40 text-light-on-secondary-container dark:text-dark-secondary font-label text-label-sm">
+            <span id="api-status-dot" class="w-1.5 h-1.5 rounded-full bg-light-secondary dark:bg-dark-secondary" aria-hidden="true"></span>
+            <span id="api-status-text">WebUSB Supported</span>
+          </span>
+        </div>
+
+        <div class="flex items-center gap-gutter-sm">
+          <span id="device-status-badge" role="status" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-error-container dark:bg-dark-error-container/40 border border-light-error dark:border-dark-error/40 text-light-on-error-container dark:text-dark-error font-label text-label-sm">
+            <span id="device-status-dot" class="w-1.5 h-1.5 rounded-full bg-light-error dark:bg-dark-error" aria-hidden="true"></span>
+            <span id="device-status-text">No device connected</span>
+          </span>
+
+          <button id="refresh-btn" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-md hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary transition-colors duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed shrink-0">
+            <span class="material-symbols-outlined text-[16px]" aria-hidden="true">refresh</span>
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main 3-Step Vertical Timeline -->
+    <main class="flex-1 w-full max-w-7xl mx-auto px-page-margin py-gutter-xl flex flex-col gap-gutter-lg">
+
+      <!-- Step 1: Connect Android Device -->
+      <div class="flex gap-gutter-lg items-stretch">
+        <div class="flex flex-col items-center shrink-0 w-8">
+          <div id="step-badge-1" class="w-8 h-8 rounded-full flex items-center justify-center font-headline text-headline-sm bg-light-primary dark:bg-dark-primary-container text-light-on-primary dark:text-dark-on-primary-container shrink-0 transition-colors duration-state-change ease-state-change">1</div>
+          <div class="w-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant mt-2"></div>
+        </div>
+
+        <article class="flex-1 min-w-0 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-0.5 min-w-0">
+              <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Connect Android Device</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Enable USB Debugging and authorize this browser via WebUSB.</p>
+            </div>
+
+            <button id="connect-device-btn" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-2 rounded bg-light-primary dark:bg-dark-primary-container text-light-on-primary dark:text-dark-on-primary-container font-label text-label-md hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary transition-opacity duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed shrink-0">
+              <span id="connect-device-icon" class="material-symbols-outlined text-[16px]" aria-hidden="true">usb</span>
+              <span id="connect-device-label">Connect Android Device</span>
+            </button>
+          </div>
+
+          <div class="rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-lg min-w-0">
+              <svg class="w-24 h-10 text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" viewBox="0 0 112 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <rect x="4" y="4" width="22" height="40" rx="4" stroke="currentColor" stroke-width="1.5"></rect>
+                <rect x="11" y="21" width="8" height="7" rx="1.5" fill="#4EDEA3"></rect>
+                <path d="M11 20C11 17.8 12.8 16 15 16C17.2 16 19 17.8 19 20H11Z" fill="#4EDEA3"></path>
+                <line x1="26" y1="24" x2="58" y2="24" stroke="#54D8E7" stroke-width="1.5" stroke-dasharray="3 2"></line>
+                <rect x="40" y="20" width="9" height="8" rx="1.5" stroke="#54D8E7" stroke-width="1.5" fill="#0F1419"></rect>
+                <rect x="60" y="9" width="44" height="26" rx="2.5" stroke="currentColor" stroke-width="1.5"></rect>
+                <path d="M54 38H110L106 43H58L54 38Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"></path>
+              </svg>
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span id="waiting-label" class="font-body text-body-md text-light-on-surface dark:text-dark-on-surface truncate">Waiting for USB device...</span>
+                <span id="waiting-hint" class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Click Connect to open the browser device picker</span>
+              </div>
+            </div>
+            <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">ADB / USB</span>
+          </div>
+        </article>
+      </div>
+
+      <!-- Step 2: Select APK Build -->
+      <div class="flex gap-gutter-lg items-stretch">
+        <div class="flex flex-col items-center shrink-0 w-8">
+          <div id="step-badge-2" class="w-8 h-8 rounded-full flex items-center justify-center font-headline text-headline-sm bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0 transition-colors duration-state-change ease-state-change">2</div>
+          <div class="w-px flex-1 bg-light-outline-variant dark:bg-dark-outline-variant mt-2"></div>
+        </div>
+
+        <article class="flex-1 min-w-0 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-0.5 min-w-0">
+              <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Select APK Build</h2>
+              <p id="apk-list-heading" class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Drop a folder or scan your build directory to pick a package.</p>
+            </div>
+            <span id="apk-count-badge" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums shrink-0">0 APK found</span>
+          </div>
+
+          <!-- Folder Path Bar + Single Scan Button -->
+          <div class="rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-dashed border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md min-w-0">
+            <div class="flex items-center gap-gutter-sm min-w-0 flex-1">
+              <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">folder_open</span>
+              <span id="scanned-folder-label" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface truncate">Waiting for session project folder...</span>
+            </div>
+
+            <button id="scan-btn" type="button" class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-1.5 rounded bg-light-primary dark:bg-dark-primary-container text-light-on-primary dark:text-dark-on-primary-container font-label text-label-md hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary transition-opacity duration-state-change ease-state-change disabled:opacity-50 disabled:cursor-not-allowed shrink-0">
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">document_scanner</span>
+              <span id="scan-btn-label">Scan</span>
+            </button>
+          </div>
+
+          <!-- Full-width Single-Column APK List -->
+          <ul id="apk-list" class="w-full flex flex-col gap-gutter-sm">
+            <li class="rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              0 APK found
+            </li>
+          </ul>
+        </article>
+      </div>
+
+      <!-- Step 3: Install via USB -->
+      <div class="flex gap-gutter-lg items-stretch">
+        <div class="flex flex-col items-center shrink-0 w-8">
+          <div id="step-badge-3" class="w-8 h-8 rounded-full flex items-center justify-center font-headline text-headline-sm bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0 transition-colors duration-state-change ease-state-change">3</div>
+        </div>
+
+        <article class="flex-1 min-w-0 rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+          <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+            <div class="flex flex-col gap-0.5 min-w-0">
+              <h2 class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Install via USB</h2>
+              <p class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Streams the selected package directly to your connected Android device.</p>
+            </div>
+            <span id="target-apk-label" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums shrink-0">No APK selected</span>
+          </div>
+
+          <div id="install-progress-panel" class="hidden flex flex-col gap-gutter-xs" aria-live="polite">
+            <div class="flex items-center justify-between gap-gutter-sm">
+              <span id="install-stage-label" class="font-mono text-mono-sm text-light-primary dark:text-dark-primary">Initializing ADB stream...</span>
+              <span id="install-percent" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">0%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant overflow-hidden">
+              <div id="install-progress-bar" class="h-full w-0 rounded-full bg-light-secondary dark:bg-dark-secondary transition-all duration-state-change ease-state-change"></div>
+            </div>
+          </div>
+
+          <button id="install-btn" type="button" disabled class="w-full inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-2.5 rounded bg-light-secondary dark:bg-dark-secondary-container text-light-on-secondary dark:text-dark-on-secondary-container font-label text-label-lg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-secondary dark:focus-visible:ring-dark-secondary transition-opacity duration-state-change ease-state-change disabled:opacity-45 disabled:cursor-not-allowed">
+            <span id="install-btn-icon" class="material-symbols-outlined text-[18px]" aria-hidden="true">download</span>
+            <span id="install-btn-label">Install via USB</span>
+          </button>
+        </article>
+      </div>
+
+    </main>
+
+    <!-- Bottom Status & Docs Footer -->
+    <footer class="w-full border-t border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low">
+      <div class="max-w-7xl mx-auto px-page-margin py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md">
+        <div class="flex flex-wrap items-center gap-gutter-md">
+          <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">v1.0.0 | Powered by WebUSB &amp; Adb-Web</span>
+          <span id="footer-compat-text" class="font-body text-body-sm text-light-secondary dark:text-dark-secondary">Browser Compatible (Chrome, Edge, Brave, Opera)</span>
+        </div>
+        <nav aria-label="Footer links" class="flex items-center gap-gutter-md">
+          <a href="#documentation" class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">Documentation</a>
+          <span class="text-light-outline-variant dark:text-dark-outline-variant" aria-hidden="true">|</span>
+          <a href="#troubleshooting" class="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change ease-state-change">Troubleshooting</a>
+        </nav>
+      </div>
+    </footer>
+
+  </div>
+
+  <!-- Device Required / Connection Alert Modal -->
+  <div id="device-alert-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="alertdialog" aria-modal="true" aria-labelledby="device-alert-title" aria-describedby="device-alert-message">
+    <div class="w-full max-w-md rounded-md bg-light-surface-container dark:bg-dark-surface-container border border-light-error dark:border-dark-error/50 p-gutter-lg flex flex-col gap-gutter-md shadow-2xl">
+      <div class="flex items-start gap-gutter-md">
+        <div class="w-9 h-9 rounded bg-light-error-container dark:bg-dark-error-container/40 border border-light-error dark:border-dark-error/40 flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[20px] text-light-on-error-container dark:text-dark-error" aria-hidden="true">usb_off</span>
+        </div>
+        <div class="flex flex-col gap-1">
+          <h3 id="device-alert-title" class="font-headline text-headline-md text-light-on-surface dark:text-dark-on-surface">Device Required</h3>
+          <p id="device-alert-message" class="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">No Android device is connected. Please connect your device via USB, enable USB Debugging, and try again.</p>
+        </div>
+      </div>
+      <div class="flex justify-end gap-gutter-sm pt-gutter-xs">
+        <button id="device-alert-ok" type="button" class="inline-flex items-center justify-center px-gutter-lg py-1.5 rounded bg-light-primary dark:bg-dark-primary-container text-light-on-primary dark:text-dark-on-primary-container font-label text-label-md hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary">
+          OK
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/x/codespace.adb-installer/adb-client.js"></script>
+  <script>
+    (() => {
+      const stepBadge1 = document.getElementById('step-badge-1');
+      const stepBadge2 = document.getElementById('step-badge-2');
+      const stepBadge3 = document.getElementById('step-badge-3');
+
+      const apkList = document.getElementById('apk-list');
+      const apkCountBadge = document.getElementById('apk-count-badge');
+      const apkListHeading = document.getElementById('apk-list-heading');
+      const scannedFolderLabel = document.getElementById('scanned-folder-label');
+      const scanBtn = document.getElementById('scan-btn');
+      const scanBtnLabel = document.getElementById('scan-btn-label');
+      const refreshBtn = document.getElementById('refresh-btn');
+      const targetLabel = document.getElementById('target-apk-label');
+      const installBtn = document.getElementById('install-btn');
+      const installBtnIcon = document.getElementById('install-btn-icon');
+      const installBtnLabel = document.getElementById('install-btn-label');
+      const progressPanel = document.getElementById('install-progress-panel');
+      const progressBar = document.getElementById('install-progress-bar');
+      const stageLabel = document.getElementById('install-stage-label');
+      const percentLabel = document.getElementById('install-percent');
+
+      const apiStatusBadge = document.getElementById('api-status-badge');
+      const apiStatusDot = document.getElementById('api-status-dot');
+      const apiStatusText = document.getElementById('api-status-text');
+      const footerCompatText = document.getElementById('footer-compat-text');
+      const deviceStatusBadge = document.getElementById('device-status-badge');
+      const deviceStatusDot = document.getElementById('device-status-dot');
+      const deviceStatusText = document.getElementById('device-status-text');
+      const waitingLabel = document.getElementById('waiting-label');
+      const waitingHint = document.getElementById('waiting-hint');
+      const connectBtn = document.getElementById('connect-device-btn');
+      const connectIcon = document.getElementById('connect-device-icon');
+      const connectLabel = document.getElementById('connect-device-label');
+
+      const deviceAlertModal = document.getElementById('device-alert-modal');
+      const deviceAlertTitle = document.getElementById('device-alert-title');
+      const deviceAlertMessage = document.getElementById('device-alert-message');
+      const deviceAlertOk = document.getElementById('device-alert-ok');
+
+      const BADGE_ACTIVE = 'w-8 h-8 rounded-full flex items-center justify-center font-headline text-headline-sm bg-light-primary dark:bg-dark-primary-container text-light-on-primary dark:text-dark-on-primary-container shrink-0 transition-colors duration-state-change ease-state-change';
+      const BADGE_DONE = 'w-8 h-8 rounded-full flex items-center justify-center font-headline text-headline-sm bg-light-secondary dark:bg-dark-secondary-container text-light-on-secondary dark:text-dark-on-secondary-container shrink-0 transition-colors duration-state-change ease-state-change';
+      const BADGE_MUTED = 'w-8 h-8 rounded-full flex items-center justify-center font-headline text-headline-sm bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0 transition-colors duration-state-change ease-state-change';
+
+      const webUsbSupported = typeof navigator !== 'undefined' && 'usb' in navigator;
+      const inIframe = window.parent && window.parent !== window;
+      let isInstalling = false;
+      let scanTimeout = null;
+      let currentApks = [];
+      let selectedPath = null;
+      let isScanning = false;
+      let connectedDevice = null;
+      let pendingInstallResolve = null;
+      let pendingInstallReject = null;
+
+      function base64ToBytes(base64) {
+        const binary = atob(base64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        return bytes;
+      }
+
+      function formatBytes(bytes) {
+        if (!Number.isFinite(bytes) || bytes < 1024) return `${Math.max(0, bytes || 0)} B`;
+        if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+        return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      }
+
+      function escapeHtml(text) {
+        return String(text)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function trace(event, detail) {
+        if (!inIframe) return;
+        window.parent.postMessage(
+          { type: 'adb-installer:log', event, detail: detail || undefined },
+          window.location.origin
+        );
+      }
+
+      function showDeviceAlert(title, message) {
+        if (deviceAlertTitle) deviceAlertTitle.textContent = title;
+        if (deviceAlertMessage) deviceAlertMessage.textContent = message;
+        if (deviceAlertModal) deviceAlertModal.classList.remove('hidden');
+      }
+
+      function hideDeviceAlert() {
+        if (deviceAlertModal) deviceAlertModal.classList.add('hidden');
+      }
+
+      if (deviceAlertOk) deviceAlertOk.addEventListener('click', hideDeviceAlert);
+      if (deviceAlertModal) {
+        deviceAlertModal.addEventListener('click', (event) => {
+          if (event.target === deviceAlertModal) hideDeviceAlert();
+        });
+      }
+
+      function syncStepStates() {
+        const hasApk = Boolean(selectedPath);
+        const hasDevice = Boolean(connectedDevice);
+        const installing = isInstalling;
+
+        if (stepBadge1) {
+          stepBadge1.className = !webUsbSupported ? BADGE_MUTED : hasDevice ? BADGE_DONE : BADGE_ACTIVE;
+        }
+        if (stepBadge2) {
+          stepBadge2.className = isScanning ? BADGE_ACTIVE : hasApk ? BADGE_DONE : hasDevice ? BADGE_ACTIVE : BADGE_MUTED;
+        }
+        if (stepBadge3) {
+          stepBadge3.className = hasDevice && hasApk && !isScanning ? BADGE_DONE : BADGE_MUTED;
+        }
+        if (connectBtn) {
+          connectBtn.disabled = !webUsbSupported || installing;
+        }
+        if (scanBtn) {
+          scanBtn.disabled = isScanning || installing;
+        }
+        if (refreshBtn) {
+          refreshBtn.disabled = isScanning || installing;
+        }
+        if (installBtn) {
+          installBtn.disabled = !hasDevice || !hasApk || isScanning || installing;
+        }
+      }
+
+      function deviceDisplayName(device) {
+        if (!device) return 'Android Device';
+        return device.productName || device.manufacturerName || device.serialNumber || 'Android Device';
+      }
+
+      function setConnectedDevice(device) {
+        connectedDevice = device || null;
+        if (connectedDevice) {
+          const name = deviceDisplayName(connectedDevice);
+          if (deviceStatusBadge) {
+            deviceStatusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container/25 border border-light-secondary dark:border-dark-secondary/40 text-light-on-secondary-container dark:text-dark-secondary font-label text-label-sm';
+          }
+          if (deviceStatusDot) {
+            deviceStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-light-secondary dark:bg-dark-secondary';
+          }
+          if (deviceStatusText) deviceStatusText.textContent = `Connected: ${name}`;
+          if (waitingLabel) {
+            const serial = connectedDevice.serialNumber ? ` (${connectedDevice.serialNumber})` : '';
+            waitingLabel.textContent = `Connected: ${name}${serial}`;
+          }
+          if (waitingHint) waitingHint.textContent = 'USB Debugging authorized and ready for installation';
+          if (connectIcon) connectIcon.textContent = 'usb_off';
+          if (connectLabel) connectLabel.textContent = `Disconnect ${name}`;
+        } else {
+          if (deviceStatusBadge) {
+            deviceStatusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-error-container dark:bg-dark-error-container/40 border border-light-error dark:border-dark-error/40 text-light-on-error-container dark:text-dark-error font-label text-label-sm';
+          }
+          if (deviceStatusDot) {
+            deviceStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-light-error dark:bg-dark-error';
+          }
+          if (deviceStatusText) deviceStatusText.textContent = 'No device connected';
+          if (waitingLabel) waitingLabel.textContent = 'Waiting for USB device...';
+          if (waitingHint) waitingHint.textContent = 'Click Connect to open the browser device picker';
+          if (connectIcon) connectIcon.textContent = 'usb';
+          if (connectLabel) connectLabel.textContent = 'Connect Android Device';
+        }
+        syncStepStates();
+      }
+
+      async function detectAuthorizedDevices() {
+        if (!webUsbSupported) {
+          if (apiStatusBadge) {
+            apiStatusBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-light-error-container dark:bg-dark-error-container/40 border border-light-error dark:border-dark-error/40 text-light-on-error-container dark:text-dark-error font-label text-label-sm';
+          }
+          if (apiStatusDot) {
+            apiStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-light-error dark:bg-dark-error';
+          }
+          if (apiStatusText) apiStatusText.textContent = 'WebUSB Unsupported';
+          if (footerCompatText) {
+            footerCompatText.className = 'font-body text-body-sm text-light-error dark:text-dark-error';
+            footerCompatText.textContent = 'Unsupported Browser — Use Chrome, Edge, Brave, or Opera';
+          }
+          setConnectedDevice(null);
+          return;
+        }
+        try {
+          const devices = await navigator.usb.getDevices();
+          setConnectedDevice(devices.length > 0 ? devices[0] : null);
+        } catch {
+          setConnectedDevice(null);
+        }
+      }
+
+      async function handleConnectClick() {
+        if (!webUsbSupported) {
+          showDeviceAlert(
+            'WebUSB Not Supported',
+            'WebUSB is not available in this browser. Please open Pi Roam in Chrome, Edge, Brave, or Opera over HTTPS or localhost.'
+          );
+          return;
+        }
+        if (connectedDevice) {
+          if (globalThis.PiAdbClient) {
+            await globalThis.PiAdbClient.disconnect().catch(() => {});
+          }
+          setConnectedDevice(null);
+          return;
+        }
+        try {
+          const device = await navigator.usb.requestDevice({
+            filters: [{ classCode: 0xff, subclassCode: 0x42, protocolCode: 0x01 }],
+          });
+          setConnectedDevice(device);
+        } catch (err) {
+          const name = err && typeof err === 'object' ? err.name : '';
+          if (name === 'NotFoundError') {
+            showDeviceAlert(
+              'No Device Connected',
+              'No Android device was detected or selected. Please connect your phone via USB, enable USB Debugging, and try again.'
+            );
+          } else {
+            const msg = err instanceof Error ? err.message : String(err);
+            showDeviceAlert('USB Connection Error', msg);
+          }
+          setConnectedDevice(null);
+        }
+      }
+
+      function resetInstallState() {
+        isInstalling = false;
+        pendingInstallResolve = null;
+        pendingInstallReject = null;
+        if (progressPanel) progressPanel.classList.add('hidden');
+        if (progressBar) {
+          progressBar.style.width = '0%';
+          progressBar.className = 'h-full w-0 rounded-full bg-light-secondary dark:bg-dark-secondary transition-all duration-state-change ease-state-change';
+        }
+        if (stageLabel) {
+          stageLabel.className = 'font-mono text-mono-sm text-light-primary dark:text-dark-primary';
+        }
+        if (percentLabel) percentLabel.textContent = '0%';
+        if (installBtnIcon) installBtnIcon.textContent = 'download';
+        if (installBtnLabel) installBtnLabel.textContent = 'Install via USB';
+        syncStepStates();
+      }
+
+      function requestApkBytes(relativePath) {
+        return new Promise((resolve, reject) => {
+          pendingInstallResolve = resolve;
+          pendingInstallReject = reject;
+          window.parent.postMessage(
+            { type: 'adb-installer:read-apk', relativePath },
+            window.location.origin
+          );
+          setTimeout(() => {
+            if (pendingInstallReject === reject) {
+              pendingInstallResolve = null;
+              pendingInstallReject = null;
+              reject(new Error('Timed out waiting for APK bytes from Pi Roam.'));
+            }
+          }, 30000);
+        });
+      }
+
+      function setScanning(scanning) {
+        isScanning = scanning;
+        if (scanTimeout) {
+          clearTimeout(scanTimeout);
+          scanTimeout = null;
+        }
+        if (scanBtnLabel) scanBtnLabel.textContent = scanning ? 'Scanning...' : 'Scan';
+        if (scanning) {
+          if (apkListHeading) {
+            apkListHeading.textContent = 'Scanning project folder for .apk files...';
+          }
+          scanTimeout = setTimeout(() => {
+            setScanning(false);
+            if (apkListHeading) {
+              apkListHeading.textContent = 'No response from Pi Roam session — refresh the page and click Scan.';
+            }
+          }, 5000);
+        }
+        syncStepStates();
+      }
+
+      function renderEmpty(message) {
+        selectedPath = null;
+        if (apkCountBadge) apkCountBadge.textContent = '0 APK found';
+        if (apkListHeading) {
+          apkListHeading.textContent = message || 'Drop a folder or scan your build directory to pick a package.';
+        }
+        if (targetLabel) targetLabel.textContent = 'No APK selected';
+        if (apkList) {
+          apkList.innerHTML =
+            '<li class="rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-md py-gutter-md font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">0 APK found</li>';
+        }
+        syncStepStates();
+      }
+
+      function renderApks(apks, folder, error) {
+        setScanning(false);
+        resetInstallState();
+
+        if (scannedFolderLabel) {
+          scannedFolderLabel.textContent = folder || 'No project folder set for this session';
+        }
+
+        if (error) {
+          currentApks = [];
+          renderEmpty(`Scan failed: ${error}`);
+          return;
+        }
+
+        currentApks = Array.isArray(apks) ? apks : [];
+        if (currentApks.length === 0) {
+          renderEmpty('No .apk files found in the active project folder.');
+          return;
+        }
+
+        const stillExists = currentApks.some((a) => a.relativePath === selectedPath);
+        if (!stillExists) {
+          selectedPath = currentApks[0].relativePath;
+        }
+
+        const count = currentApks.length;
+        const badgeText = count === 1 ? '1 APK found' : `${count} APKs found`;
+        if (apkCountBadge) apkCountBadge.textContent = badgeText;
+        if (apkListHeading) {
+          apkListHeading.textContent = 'Select an APK build below to install via USB.';
+        }
+
+        if (apkList) {
+          apkList.innerHTML = currentApks
+            .map((apk, index) => {
+              const isSelected = apk.relativePath === selectedPath;
+              const modified = apk.lastModified
+                ? new Date(apk.lastModified).toLocaleString()
+                : '';
+              const rowClass = isSelected
+                ? 'apk-row hero-card-glow flex items-center justify-between gap-gutter-md px-gutter-md py-gutter-md rounded bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-primary dark:border-dark-primary cursor-pointer transition-colors duration-state-change ease-state-change'
+                : 'apk-row flex items-center justify-between gap-gutter-md px-gutter-md py-gutter-md rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant hover:border-light-outline dark:hover:border-dark-outline cursor-pointer transition-colors duration-state-change ease-state-change';
+              const iconBg = isSelected
+                ? 'w-9 h-9 rounded bg-light-secondary dark:bg-dark-secondary-container flex items-center justify-center shrink-0'
+                : 'w-9 h-9 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high flex items-center justify-center shrink-0';
+              const iconColor = isSelected
+                ? 'material-symbols-outlined text-[20px] text-light-on-secondary dark:text-dark-on-secondary-container'
+                : 'material-symbols-outlined text-[20px] text-light-on-surface-variant dark:text-dark-on-surface-variant';
+              const pillClass = isSelected
+                ? 'selected-pill px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container/25 border border-light-secondary dark:border-dark-secondary/40 text-light-on-secondary-container dark:text-dark-secondary font-label text-label-sm'
+                : 'selected-pill hidden px-2.5 py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container/25 border border-light-secondary dark:border-dark-secondary/40 text-light-on-secondary-container dark:text-dark-secondary font-label text-label-sm';
+
+              return `
+                <li class="apk-item w-full">
+                  <label class="${rowClass}">
+                    <div class="flex items-center gap-gutter-md min-w-0 flex-1">
+                      <input type="radio" name="apk-select" data-index="${index}" value="${escapeHtml(apk.relativePath)}" ${isSelected ? 'checked' : ''} class="text-light-primary dark:text-dark-primary bg-transparent border-light-outline dark:border-dark-outline focus:ring-0 shrink-0">
+                      <div class="${iconBg}">
+                        <span class="${iconColor}" aria-hidden="true">android</span>
+                      </div>
+                      <div class="flex flex-col min-w-0">
+                        <span class="font-mono text-mono-md text-light-on-surface dark:text-dark-on-surface break-all">${escapeHtml(apk.name)}</span>
+                        <span class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant break-all">${escapeHtml(apk.relativePath)}${modified ? ` • ${escapeHtml(modified)}` : ''}</span>
+                      </div>
+                    </div>
+                    <div class="flex items-center gap-gutter-md shrink-0">
+                      <span class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">${escapeHtml(formatBytes(apk.size))}</span>
+                      <span class="${pillClass}">Selected</span>
+                    </div>
+                  </label>
+                </li>
+              `;
+            })
+            .join('');
+
+          const active = currentApks.find((a) => a.relativePath === selectedPath);
+          if (targetLabel) {
+            targetLabel.textContent = active ? `${active.name} • ${formatBytes(active.size)}` : 'No APK selected';
+          }
+
+          apkList.querySelectorAll('input[name="apk-select"]').forEach((radio) => {
+            radio.addEventListener('change', () => {
+              const idx = Number(radio.getAttribute('data-index'));
+              const chosen = currentApks[idx];
+              if (!chosen) return;
+              selectedPath = chosen.relativePath;
+              resetInstallState();
+              renderApks(currentApks, folder, null);
+              trace(
+                'apk_selected',
+                `name=${JSON.stringify(chosen.name)} path=${JSON.stringify(chosen.relativePath)} size=${chosen.size}`
+              );
+            });
+          });
+        }
+        syncStepStates();
+      }
+
+      function requestScan(trigger) {
+        if (isScanning) return;
+        if (!inIframe) {
+          renderEmpty('Open this installer inside a Pi Roam chat modal to scan the active project.');
+          return;
+        }
+        setScanning(true);
+        window.parent.postMessage(
+          { type: 'adb-installer:scan', trigger: trigger || 'scan' },
+          window.location.origin
+        );
+      }
+
+      window.addEventListener('message', (event) => {
+        if (event.origin !== window.location.origin) return;
+        const data = event.data;
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'adb-installer:scan-result') {
+          renderApks(data.apks, data.folder, data.error);
+          return;
+        }
+        if (data.type === 'adb-installer:apk-bytes') {
+          if (data.error) {
+            const rej = pendingInstallReject;
+            pendingInstallResolve = null;
+            pendingInstallReject = null;
+            rej?.(new Error(data.error));
+          } else {
+            const res = pendingInstallResolve;
+            pendingInstallResolve = null;
+            pendingInstallReject = null;
+            res?.(data);
+          }
+        }
+      });
+
+      if (connectBtn) connectBtn.addEventListener('click', handleConnectClick);
+      if (scanBtn) scanBtn.addEventListener('click', () => requestScan('scan'));
+      if (refreshBtn) {
+        refreshBtn.addEventListener('click', () => {
+          detectAuthorizedDevices();
+          requestScan('refresh');
+        });
+      }
+
+      if (webUsbSupported) {
+        navigator.usb.addEventListener('connect', (event) => {
+          setConnectedDevice(event.device);
+        });
+        navigator.usb.addEventListener('disconnect', (event) => {
+          if (connectedDevice && event.device === connectedDevice) {
+            setConnectedDevice(null);
+            showDeviceAlert(
+              'Device Disconnected',
+              'Your Android device was disconnected. Please reconnect it via USB to install APKs.'
+            );
+          } else {
+            detectAuthorizedDevices();
+          }
+        });
+      }
+
+      if (installBtn) {
+        installBtn.addEventListener('click', async () => {
+          if (!connectedDevice) {
+            showDeviceAlert(
+              'No Device Connected',
+              'Please connect an Android device via USB before installing an APK.'
+            );
+            return;
+          }
+          if (installBtn.disabled || !selectedPath || isInstalling) return;
+          if (!globalThis.PiAdbClient) {
+            showDeviceAlert(
+              'ADB Client Missing',
+              'The WebUSB ADB client bundle did not load. Please refresh the page and try again.'
+            );
+            return;
+          }
+
+          const active = currentApks.find((a) => a.relativePath === selectedPath);
+          const apkName = active ? active.name : selectedPath;
+
+          isInstalling = true;
+          syncStepStates();
+          if (progressPanel) progressPanel.classList.remove('hidden');
+          if (progressBar) {
+            progressBar.style.width = '4%';
+            progressBar.className = 'h-full rounded-full bg-light-secondary dark:bg-dark-secondary transition-all duration-state-change ease-state-change';
+          }
+          if (stageLabel) {
+            stageLabel.className = 'font-mono text-mono-sm text-light-primary dark:text-dark-primary';
+            stageLabel.textContent = `Fetching ${apkName} from project...`;
+          }
+          if (percentLabel) percentLabel.textContent = '4%';
+          if (installBtnIcon) installBtnIcon.textContent = 'hourglass_top';
+          if (installBtnLabel) installBtnLabel.textContent = 'Installing via USB...';
+
+          try {
+            const payload = await requestApkBytes(selectedPath);
+            const bytes = base64ToBytes(payload.base64);
+
+            const output = await globalThis.PiAdbClient.installApkBytes(
+              connectedDevice,
+              payload.name || apkName,
+              bytes,
+              (info) => {
+                if (progressBar) progressBar.style.width = `${info.percent}%`;
+                if (percentLabel) percentLabel.textContent = `${info.percent}%`;
+                if (stageLabel) stageLabel.textContent = info.message;
+              }
+            );
+
+            if (progressBar) progressBar.style.width = '100%';
+            if (percentLabel) percentLabel.textContent = '100%';
+            if (stageLabel) {
+              stageLabel.className = 'font-mono text-mono-sm text-light-secondary dark:text-dark-secondary';
+              stageLabel.textContent = `${apkName} installed (${output || 'Success'})`;
+            }
+            if (installBtnIcon) installBtnIcon.textContent = 'check_circle';
+            if (installBtnLabel) installBtnLabel.textContent = 'Reinstall via USB';
+            trace('install_completed', `name=${JSON.stringify(apkName)} result=${JSON.stringify(output)}`);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (progressBar) {
+              progressBar.className = 'h-full rounded-full bg-light-error dark:bg-dark-error transition-all duration-state-change ease-state-change';
+            }
+            if (stageLabel) {
+              stageLabel.className = 'font-mono text-mono-sm text-light-error dark:text-dark-error';
+              stageLabel.textContent = `Install failed: ${msg}`;
+            }
+            if (installBtnIcon) installBtnIcon.textContent = 'error';
+            if (installBtnLabel) installBtnLabel.textContent = 'Retry Install via USB';
+            trace('install_failed', `name=${JSON.stringify(apkName)} error=${JSON.stringify(msg)}`);
+            showDeviceAlert('Installation Failed', msg);
+          } finally {
+            isInstalling = false;
+            syncStepStates();
+          }
+        });
+      }
+
+      detectAuthorizedDevices();
+
+      if (inIframe) {
+        setScanning(true);
+        window.parent.postMessage({ type: 'adb-installer:ready' }, window.location.origin);
+      } else {
+        renderEmpty('Open this installer inside a Pi Roam chat modal to scan the active project.');
+      }
+    })();
+  </script>
+
+</body></html>

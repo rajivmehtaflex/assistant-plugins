@@ -40,6 +40,8 @@ whole suite.
   (models download on demand to `~/.cache/pi/junctionai-voice/`), hands-free auto-stop on silence, and optional
   `openrouter/free` grammar cleanup without answering questions.
 - **SQLite Guestbook** adds a session-scoped guestbook. Participants can add notes; Viewers can read them.
+- **Web APK Installer** adds an in-chat `open_apk_installer` tool card that opens a modal pop-up for scanning the active
+  session's project folder for `.apk` files and installing them over WebUSB ADB (Tango).
 
 ## Set up `/hi-there`
 
@@ -84,6 +86,40 @@ Configure defaults and run diagnostics in **Settings → This Pi → JunctionAI 
 - Click **Run Health Check** to test the live LLM model (latency + sample output) and check whether all four ASR assets
   are `bundled`, `cached`, or `missing` — with 1-click **Download** buttons for any missing asset.
 
+## Set up & use Web APK Installer
+
+**Web APK Installer** (`codespace.adb-installer`) wraps a 3-step WebUSB Android APK Installer inside a Pi Roam modal launched from an in-chat tool card (`open_apk_installer`). It scans the active chat session's project folder recursively for `.apk` builds and installs the selected package directly over WebUSB ADB (Tango) — no local `adb` CLI required on the user's computer.
+
+### Requirements
+
+- A Chromium-based browser with WebUSB support (**Chrome, Edge, Brave, or Opera**) over **HTTPS** or **`http://localhost`**.
+- An Android device with **Developer options → USB Debugging** enabled, connected via USB.
+- If you see *"USB interface is busy"*, close Android Studio, other WebADB tabs, or run `adb kill-server` on your machine.
+
+### Sample prompts
+
+In any Pi Roam chat session, ask `@Pi`:
+
+```text
+Open the Web APK Installer
+```
+
+```text
+Call open_apk_installer so I can scan and install the latest APK from this project
+```
+
+```text
+Show the APK installer card in chat
+```
+
+### How to use
+
+1. Click **Open** on the **Web APK Installer** card that appears inside the chat transcript.
+2. **Step 1 — Connect Android Device:** Click **Connect Android Device** and pick your phone in the browser's USB prompt. (Previously paired devices are detected automatically on open.)
+3. **Step 2 — Select APK Build:** Click **Scan** to find all `.apk` files in the active chat session's project folder (skips `node_modules`, `.git`, `.next`, `.cache`, and `Pods`).
+4. **Step 3 — Install via USB:** Select an APK row and click **Install via USB**. On first connection, unlock your phone and tap **Allow** on the *"Allow USB debugging?"* prompt.
+5. Use **Pop out ↗** in the modal header if you want the installer in its own browser window.
+
 ## Install one plugin from a local checkout
 
 After cloning this repository, install one plugin by its folder path instead of installing the whole bundle:
@@ -93,7 +129,7 @@ pi-roam plugin install ./hello-greetings --yes
 pi-roam apply
 ```
 
-Replace `hello-greetings` with `acme-mcp-apps`, `editable-prompts`, `junctionai-ui`, `junctionai-voice`, or `sqlite-guestbook` to install another plugin.
+Replace `hello-greetings` with `acme-mcp-apps`, `adb-installer-plugin`, `editable-prompts`, `junctionai-ui`, `junctionai-voice`, or `sqlite-guestbook` to install another plugin.
 
 ## Development
 
