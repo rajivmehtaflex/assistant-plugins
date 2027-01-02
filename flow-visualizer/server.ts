@@ -3,7 +3,15 @@
 import { open, readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import { contribute, defineFacet, type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import {
+	allow,
+	constant,
+	contribute,
+	defineFacet,
+	deny,
+	type FacetHost,
+	type PiRoamPrincipal,
+} from "@earendil-works/pi-roam/v1";
 import {
 	Http,
 	type HttpRequest,
@@ -15,7 +23,10 @@ import { SignIns } from "@earendil-works/pi-roam/v1/server/sign-in";
 import {
 	APP_ROUTE_PATH,
 	type FlowEvent,
+	FlowIngest,
 	INGEST_ROUTE_PATH,
+	RUNS_ROUTE_PATH,
+	type RunSummaryRecord,
 	SOCKET_PATH,
 	SOURCE_ROUTE_PATH,
 	TOKEN_ROUTE_PATH,
@@ -28,6 +39,8 @@ const FRAME_SOURCES: Readonly<Record<string, readonly string[]>> = { "frame-src"
 const TAIL_POLL_MS = 400;
 const MAX_SOURCE_BYTES = 512 * 1024;
 const MAX_BUS_BUFFER = 20_000;
+const MAX_BUS_RUNS = 100;
+const LIST_RUNS_LIMIT = 50;
 
 const VIEWER_BASE_CSP = [
 	"default-src 'self'",
@@ -61,21 +74,47 @@ export function viewerResponseHeaders(framer?: string): Readonly<Record<string, 
 export class RunEventBus {
 	readonly #buffers = new Map<string, FlowEvent[]>();
 	readonly #listeners = new Map<string, Set<(event: FlowEvent) => void>>();
+	readonly #allListeners = new Set<(event: FlowEvent) => void>();
+	readonly #runs = new Map<string, RunSummaryRecord>();
 
 	publish(event: FlowEvent): void {
 		let buf = this.#buffers.get(event.runId);
 		if (buf === undefined) {
 			buf = [];
 			this.#buffers.set(event.runId, buf);
+			// Keep the run registry bounded: retire the oldest finished run when full.
+			while (this.#runs.size >= MAX_BUS_RUNS) {
+				const oldest = this.#runs.keys().next().value;
+				if (oldest === undefined) break;
+				this.#runs.delete(oldest);
+			}
+			this.#runs.set(event.runId, {
+				runId: event.runId,
+				source: event.source,
+				label: event.fromLane,
+				startedAt: Date.now(),
+				done: false,
+				events: 0,
+			});
 		}
 		if (buf.length < MAX_BUS_BUFFER) {
 			buf.push(event);
+		}
+		const run = this.#runs.get(event.runId);
+		if (run !== undefined) {
+			run.events += 1;
+			if (event.kind === "run_end") {
+				run.done = true;
+			}
 		}
 		const subs = this.#listeners.get(event.runId);
 		if (subs !== undefined) {
 			for (const cb of subs) {
 				cb(event);
 			}
+		}
+		for (const cb of this.#allListeners) {
+			cb(event);
 		}
 	}
 
@@ -96,6 +135,25 @@ export class RunEventBus {
 				this.#listeners.delete(runId);
 			}
 		};
+	}
+
+	/** Listens to every event of every run (the stream's agent-latest mode follows run switches with it). */
+	subscribeAll(listener: (event: FlowEvent) => void): () => void {
+		this.#allListeners.add(listener);
+		return () => {
+			this.#allListeners.delete(listener);
+		};
+	}
+
+	/** The newest run's id, newest first in creation order; optionally narrowed to one source. */
+	latestRunId(source?: FlowEvent["source"]): string | undefined {
+		const ids = [...this.#runs.values()].reverse();
+		return (source === undefined ? ids : ids.filter((run) => run.source === source))[0]?.runId;
+	}
+
+	/** Recent runs, newest first. */
+	listRuns(limit = LIST_RUNS_LIMIT): readonly RunSummaryRecord[] {
+		return [...this.#runs.values()].reverse().slice(0, limit);
 	}
 }
 
@@ -262,6 +320,12 @@ const ingestRoute: HttpRoute = async (request) => {
 	return { kind: "json", value: { accepted } };
 };
 
+/** Lists recent in-memory runs (id, source, label, startedAt, done, event count), newest first. */
+const runsRoute: HttpRoute = async () => ({
+	kind: "json",
+	value: { runs: runEventBus.listRuns().map((run) => ({ ...run })) },
+});
+
 /** Finds the newest `*.jsonl` trace inside `<folder>/.pi/flows/`. */
 async function findLatestFlowJsonl(folder: string): Promise<{ runId: string; jsonlPath: string } | undefined> {
 	const flowsDir = join(resolve(folder), ".pi", "flows");
@@ -291,30 +355,15 @@ async function findLatestFlowJsonl(folder: string): Promise<{ runId: string; jso
 /**
  * Authenticated WebSocket stream handler.
  * Accepts query params: `run=<runId>&folder=<folder>&jsonl=<path>`.
- * If `run` is omitted but `folder` is given, automatically tails the newest trace in `<folder>/.pi/flows/`.
+ * - `run=agent-latest` follows the newest `pi-agent` run in the bus and switches to each newer turn as it opens.
+ * - If `run` is omitted but `folder` is given, automatically tails the newest trace in `<folder>/.pi/flows/`.
+ * - With no JSONL trace to tail, falls back to the newest in-memory bus run.
  */
 const streamSocket: HttpSocket = async (client, request) => {
-	let runId = request.query.get("run") ?? "";
+	const runParam = request.query.get("run") ?? "";
 	const folder = request.query.get("folder") ?? "";
 	const jsonlParam = request.query.get("jsonl") ?? "";
 	const jpParam = request.query.get("jp") ?? "";
-	let autoJsonlPath: string | undefined;
-
-	if (runId === "" && folder !== "") {
-		const latest = await findLatestFlowJsonl(folder);
-		if (latest !== undefined) {
-			runId = latest.runId;
-			autoJsonlPath = latest.jsonlPath;
-		}
-	}
-
-	if (runId === "") {
-		client.send(
-			JSON.stringify({ type: "error", message: "No flow runs found yet. Run a script with run_with_flow." }),
-		);
-		client.close(1008, "No run");
-		return;
-	}
 
 	let closed = false;
 	let timer: ReturnType<typeof setInterval> | undefined;
@@ -333,6 +382,81 @@ const streamSocket: HttpSocket = async (client, request) => {
 		}
 	};
 
+	const sendReset = (nextRunId: string) => {
+		if (closed) return;
+		if (client.readyState === 1) {
+			client.send(JSON.stringify({ type: "reset", runId: nextRunId }));
+		}
+	};
+
+	const cleanup = () => {
+		closed = true;
+		if (timer !== undefined) clearInterval(timer);
+	};
+
+	// Agent-latest mode: an always-on monitor that replays the newest pi-agent turn and follows each
+	// newer one as it opens (reset → history → live). The socket stays open across turns.
+	if (runParam === "agent-latest") {
+		let currentRun: string | undefined = runEventBus.latestRunId("pi-agent");
+		let unsubRun: (() => void) | undefined;
+		const attach = (runId: string) => {
+			unsubRun?.();
+			unsubRun = runEventBus.subscribe(runId, (ev) => {
+				sendBatch([ev]);
+				if (ev.kind === "run_end") {
+					// The finished turn's replay becomes available in the viewer; the monitor stays open.
+					sendDone();
+				}
+			});
+			// The triggering event is already buffered, so the replay covers it.
+			sendBatch(runEventBus.history(runId));
+		};
+		if (currentRun !== undefined) {
+			attach(currentRun);
+		}
+		const unsubAll = runEventBus.subscribeAll((ev) => {
+			if (closed || ev.source !== "pi-agent" || ev.runId === currentRun) return;
+			if (ev.kind !== "run_start") return; // only a newly opened turn moves the monitor
+			currentRun = ev.runId;
+			sendReset(ev.runId);
+			attach(ev.runId);
+		});
+		client.on("close", () => {
+			cleanup();
+			unsubAll();
+			unsubRun?.();
+		});
+		client.on("error", () => {
+			cleanup();
+			unsubAll();
+			unsubRun?.();
+		});
+		return;
+	}
+
+	let runId = runParam;
+	let autoJsonlPath: string | undefined;
+
+	if (runId === "" && folder !== "") {
+		const latest = await findLatestFlowJsonl(folder);
+		if (latest !== undefined) {
+			runId = latest.runId;
+			autoJsonlPath = latest.jsonlPath;
+		}
+	}
+	// No JSONL trace to select: fall back to the newest in-memory run (usually a pi-agent turn).
+	if (runId === "") {
+		runId = runEventBus.latestRunId() ?? "";
+	}
+
+	if (runId === "") {
+		client.send(
+			JSON.stringify({ type: "error", message: "No flow runs found yet. Run a script with run_with_flow." }),
+		);
+		client.close(1008, "No run");
+		return;
+	}
+
 	// Replay any buffered events from the decoupled RunEventBus immediately.
 	const existing = runEventBus.history(runId);
 	if (existing.length > 0) {
@@ -350,21 +474,25 @@ const streamSocket: HttpSocket = async (client, request) => {
 	});
 
 	// If a ThisDevice JSONL file path is available, tail it incrementally (~400ms poll).
-	let jsonlPath: string | undefined = autoJsonlPath;
-	if (jsonlPath === undefined && jpParam !== "") {
-		jsonlPath = safeTracePath(jpParam);
-	}
-	if (jsonlPath === undefined && jsonlParam !== "" && folder !== "") {
-		try {
-			jsonlPath = resolveInsideFolder(folder, jsonlParam);
-		} catch {
-			jsonlPath = undefined;
-		}
-	} else if (folder !== "") {
-		try {
-			jsonlPath = resolveInsideFolder(folder, `.pi/flows/${runId}.jsonl`);
-		} catch {
-			jsonlPath = undefined;
+	// A pi-agent run lives only in memory, so it never starts a poller.
+	let jsonlPath: string | undefined;
+	if (!existing.some((e) => e.source === "pi-agent")) {
+		if (autoJsonlPath !== undefined) {
+			jsonlPath = autoJsonlPath;
+		} else if (jpParam !== "") {
+			jsonlPath = safeTracePath(jpParam);
+		} else if (jsonlParam !== "" && folder !== "") {
+			try {
+				jsonlPath = resolveInsideFolder(folder, jsonlParam);
+			} catch {
+				jsonlPath = undefined;
+			}
+		} else if (folder !== "") {
+			try {
+				jsonlPath = resolveInsideFolder(folder, `.pi/flows/${runId}.jsonl`);
+			} catch {
+				jsonlPath = undefined;
+			}
 		}
 	}
 
@@ -392,15 +520,14 @@ const streamSocket: HttpSocket = async (client, request) => {
 		}
 	}
 
-	const cleanup = () => {
-		if (closed) return;
-		closed = true;
+	client.on("close", () => {
+		cleanup();
 		unsubscribe();
-		if (timer !== undefined) clearInterval(timer);
-	};
-
-	client.on("close", cleanup);
-	client.on("error", cleanup);
+	});
+	client.on("error", () => {
+		cleanup();
+		unsubscribe();
+	});
 };
 
 function serveRoutes(host: FacetHost<PiRoamPrincipal>): void {
@@ -424,6 +551,7 @@ function serveRoutes(host: FacetHost<PiRoamPrincipal>): void {
 				[`GET ${TOKEN_ROUTE_PATH}`]: tokenRoute,
 				[`GET ${SOURCE_ROUTE_PATH}`]: serveSourceFile,
 				[`POST ${INGEST_ROUTE_PATH}`]: ingestRoute,
+				[`GET ${RUNS_ROUTE_PATH}`]: runsRoute,
 			},
 			sockets: {
 				[SOCKET_PATH]: streamSocket,
@@ -432,6 +560,28 @@ function serveRoutes(host: FacetHost<PiRoamPrincipal>): void {
 	});
 }
 
+/** Allows the plugin's own workers (and the server) to publish agent flow events; nobody else. */
+const WORKER_ALLOWED = allow({ granted: [] });
+const NOT_A_WORKER = deny("flow-visualizer: only a session worker may publish agent flow events");
+
 export default defineFacet((host) => {
 	serveRoutes(host);
+	// The worker facet's pi-durable hooks publish `pi-agent` events here, fire-and-forget, over chord.
+	host.serve(
+		FlowIngest,
+		(_params, _principal, _admitted, _objSelf) => ({
+			publish: async ({ events }) => {
+				let accepted = 0;
+				for (const event of events) {
+					runEventBus.publish(event);
+					accepted += 1;
+				}
+				return { accepted };
+			},
+		}),
+		{
+			admit: (_params, principal) =>
+				constant(principal.kind === "worker" || principal.kind === "server" ? WORKER_ALLOWED : NOT_A_WORKER),
+		},
+	);
 });

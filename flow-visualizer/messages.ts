@@ -11,5 +11,6 @@ export const messages = flowVisualizerPlugin.messages({
 		cardRunning: "Starting flow trace",
 		cardSummary: (count: number) => (count === 1 ? "Started 1 flow trace" : `Started ${count} flow traces`),
 		cardDescription: "Live sequence diagram • Click Open to inspect",
+		agentMonitor: "@Pi agent flow",
 	},
 });

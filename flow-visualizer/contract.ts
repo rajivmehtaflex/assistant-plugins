@@ -1,5 +1,21 @@
 // Shared, data-only contract imported by server.ts, worker.ts, and web.tsx.
-import { int, map, num, obj, oneOf, opt, type Static, str, unknown } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	bool,
+	int,
+	map,
+	method,
+	num,
+	obj,
+	oneOf,
+	opt,
+	Server,
+	type Static,
+	str,
+	unknown,
+} from "@earendil-works/pi-roam/v1";
+
+import { flowVisualizerPlugin } from "./plugin.ts";
 
 export { messages } from "./messages.ts";
 
@@ -13,6 +29,7 @@ export const VIEWER_CSS_PATH = "/x/codespace.flow-visualizer/flow-viewer.css";
 export const TOKEN_ROUTE_PATH = "/x/codespace.flow-visualizer/token";
 export const SOURCE_ROUTE_PATH = "/x/codespace.flow-visualizer/source";
 export const INGEST_ROUTE_PATH = "/x/codespace.flow-visualizer/ingest";
+export const RUNS_ROUTE_PATH = "/x/codespace.flow-visualizer/runs";
 export const SOCKET_PATH = "/x/codespace.flow-visualizer/stream";
 
 /** Supported execution runtimes for the generalized event bus. */
@@ -57,3 +74,38 @@ export const RunInfo = obj({
 	source: FlowSource,
 });
 export type RunInfo = Static<typeof RunInfo>;
+
+/** One in-memory run's metadata, as `GET ${RUNS_ROUTE_PATH}` and the bus list them. */
+export const RunSummaryRecord = obj({
+	runId: str(),
+	source: FlowSource,
+	label: str(),
+	startedAt: int(),
+	done: bool(),
+	events: int(),
+});
+export type RunSummaryRecord = Static<typeof RunSummaryRecord>;
+
+/** Payload of the `FlowIngest.publish` remote method (worker → server batches). */
+export const FlowEventBatch = obj({ events: arr(FlowEvent) });
+export type FlowEventBatch = Static<typeof FlowEventBatch>;
+
+/** Answer of the `FlowIngest.publish` remote method. */
+export const FlowIngestAck = obj({ accepted: int() });
+export type FlowIngestAck = Static<typeof FlowIngestAck>;
+
+/**
+ * Worker → server bridge for Pi Roam's internal agent flow: the worker facet's pi-durable hooks call
+ * `publish` (fire-and-forget) and the server facet's factory pushes the events into its `RunEventBus`.
+ * The contract declares no ticks, so `publish` is granted to every admitted caller (a member no tick
+ * gives is there for everyone admitted); `admit` allows only workers (and the server itself).
+ */
+export const FlowIngest = flowVisualizerPlugin.remote("ingest", {
+	version: 1,
+	params: {},
+	hostAddress: () => Server(),
+	admission: obj({}),
+	methods: {
+		publish: method(FlowEventBatch, FlowIngestAck),
+	},
+});

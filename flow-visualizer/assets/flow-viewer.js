@@ -1,9 +1,10 @@
 (() => {
   const params = new URLSearchParams(window.location.search);
-  const runId = params.get("run") || "";
+  let runId = params.get("run") || "";
   const folder = params.get("folder") || "";
   const script = params.get("script") || "";
   const preMintedWs = params.get("ws") || "";
+  const agentMonitor = runId === "agent-latest";
 
   const runMetaEl = document.getElementById("run-meta");
   const msSummaryEl = document.getElementById("ms-summary");
@@ -161,6 +162,14 @@
         labelText = `${ev.label} → ${ev.returned ?? ""}${ev.durationMs !== undefined ? ` (${ev.durationMs}ms)` : ""}`;
       } else if (ev.kind === "exception") {
         labelText = `✗ ${ev.exc || ev.label}`;
+      } else if (ev.kind === "span_end") {
+        // Model responses: label is the model name; append duration and token counts when known.
+        let extra = ev.durationMs !== undefined ? `${Math.round(ev.durationMs)}ms` : "";
+        const totalTokens = ev.attrs && typeof ev.attrs.totalTokens === "number" ? ev.attrs.totalTokens : undefined;
+        if (totalTokens !== undefined) {
+          extra = extra === "" ? `${totalTokens} tok` : `${extra} • ${totalTokens} tok`;
+        }
+        labelText = extra === "" ? ev.label : `${ev.label} (${extra})`;
       }
       if (labelText.length > 46) labelText = `${labelText.slice(0, 45)}…`;
 
@@ -361,6 +370,28 @@
     scheduleLiveDrain();
   }
 
+  /** Agent monitor: the stream moved to a newer turn — clear the view and start over. */
+  function resetForRun(nextRunId) {
+    stopReplayTimer();
+    stopLiveDrainTimer();
+    replay = null;
+    vizPaused = false;
+    events.length = 0;
+    lanes.length = 0;
+    lastT = 0;
+    renderedCount = 0;
+    focusRawIdx = -1;
+    runDone = false;
+    streamDone = false;
+    if (nextRunId) runId = nextRunId;
+    setPill("live", "REC");
+    updateHeader(false);
+    refreshReplayBar();
+    if (replayBarEl) replayBarEl.hidden = true;
+    renderDiagram(0, 0);
+    if (tickerEl) tickerEl.textContent = "Following the newest @Pi turn…";
+  }
+
   function openSocket(rawUrl) {
     if (connectedWs) return;
     connectedWs = true;
@@ -376,6 +407,8 @@
         const data = JSON.parse(msg.data);
         if (data.type === "events" && Array.isArray(data.events)) {
           ingestEvents(data.events);
+        } else if (data.type === "reset" && typeof data.runId === "string") {
+          resetForRun(data.runId);
         } else if (data.type === "done") {
           streamDone = true;
           refreshReplayBar();
@@ -434,6 +467,7 @@
 
   updateHeader(false);
   if (replayBarEl) replayBarEl.hidden = true;
+  if (agentMonitor && tickerEl) tickerEl.textContent = "Waiting for the next @Pi turn — send any prompt in the chat.";
   if (replayBtnEl) replayBtnEl.addEventListener("click", () => startReplayFrom(0));
   if (replayPauseEl) replayPauseEl.addEventListener("click", toggleReplayPause);
   if (replayStepEl) replayStepEl.addEventListener("click", replayStepOnce);

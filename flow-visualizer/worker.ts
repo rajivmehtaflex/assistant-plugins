@@ -7,10 +7,11 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pluginFile } from "@earendil-works/chord/plugins";
-import { arr, defineFacet, obj, opt, str } from "@earendil-works/pi-roam/v1";
-import { defineExtension } from "@earendil-works/pi-roam/v1/worker";
+import { arr, type Context, defineFacet, obj, opt, str } from "@earendil-works/pi-roam/v1";
+import { defineExtension, hold } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, HarnessPlugins } from "@earendil-works/pi-roam/v1/worker/harness";
-import { APP_ROUTE_PATH, RUN_FLOW_TOOL, RunInfo } from "./contract.ts";
+import { createAgentFlowHooks } from "./agent-tracer.ts";
+import { APP_ROUTE_PATH, type FlowEvent, FlowIngest, RUN_FLOW_TOOL, RunInfo } from "./contract.ts";
 import { flowVisualizerPlugin } from "./plugin.ts";
 
 const DESCRIPTION =
@@ -106,6 +107,24 @@ export default defineFacet((_host, self) => {
 		defineExtension({
 			name: flowVisualizerPlugin.id("agent"),
 			tools: [runFlowTool],
+			hooks: createAgentFlowHooks(forwardToServer),
 		}),
 	]);
 });
+
+/**
+ * Fire-and-forget bridge from the pi-durable hooks to the server facet's `RunEventBus`: holds the
+ * `FlowIngest` remote on the session worker's chord host (hook contexts carry it) and publishes each
+ * batch without awaiting, so tracing can never delay the agent loop. Every failure is swallowed —
+ * flow tracing is strictly best-effort.
+ */
+function forwardToServer(event: FlowEvent, context: Context): void {
+	try {
+		const ref = hold(FlowIngest, {}, context);
+		void ref.publish({ events: [event] }, context).catch(() => {
+			// Denials, aborts, and stream drops are all fine: the viewer just misses this event.
+		});
+	} catch {
+		// Not a harness context (no worker host / abort signal): skip this event.
+	}
+}

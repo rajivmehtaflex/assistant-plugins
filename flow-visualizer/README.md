@@ -1,10 +1,16 @@
 # Flow Visualizer
 
-Runs Python scripts under a live function-level `sys.settrace` tracer (`run_with_flow`) and streams a live sequence diagram into a docked side-panel viewer over WebSockets.
+Runs Python scripts under a live function-level `sys.settrace` tracer (`run_with_flow`) and streams a live sequence diagram into a docked side-panel viewer over WebSockets. It can also trace **Pi Roam's own agent loop** (`source: "pi-agent"`): pi-durable observe-only hooks publish each `@Pi` turn — `Composer → @Pi → Model → Tool:* → @Pi → Composer` — straight into the same viewer over a chord remote (`FlowIngest`).
 
-Its generalized `FlowEvent` schema and decoupled `RunEventBus` are designed to extend to Node.js (`v1.1`), Pi Roam internal agent flows (`v1.1+`), and Cloudflare Workers & bindings (`v2`).
+Its generalized `FlowEvent` schema and decoupled `RunEventBus` are designed to extend to Node.js (`v1.1`) and Cloudflare Workers & bindings (`v2`); Pi Roam internal agent flows are done.
 
 ## Usage
+
+### Watch the agent itself
+
+Open **Flow Visualizer** from the `+` tab menu in a chat session (no card needed): the panel follows the newest `@Pi` turn live — every model request/response (with token counts), every tool call with masked arguments, nested tool calls between their parent's lanes, and a fresh view per turn. Secrets under password/token/key/secret-ish keys render as `•••`, exactly like the Python tracer.
+
+### Trace a Python script
 
 In a Pi Roam chat session on **This Device**, ask `@Pi`:
 

@@ -157,7 +157,11 @@ function FlowSidePanel({ session }: SidePartProps<undefined>) {
 	const [poppingOut, setPoppingOut] = useState(false);
 	const location = useConversationLocation(session, undefined);
 	const sessionFolder = location.kind === "ready" ? location.chosen?.folder : undefined;
-	const defaultUrl = sessionFolder ? `${APP_ROUTE_PATH}?folder=${encodeURIComponent(sessionFolder)}` : APP_ROUTE_PATH;
+	// Without a card, the panel opens the agent monitor (`run=agent-latest`): it follows each
+	// @Pi turn live (Composer → @Pi → Model → Tool:* lanes). A card click still opens that run.
+	const defaultUrl = sessionFolder
+		? `${APP_ROUTE_PATH}?run=agent-latest&folder=${encodeURIComponent(sessionFolder)}`
+		: `${APP_ROUTE_PATH}?run=agent-latest`;
 	const [runState, setRunState] = useState<FlowRunState | undefined>(() => latestRuns.get(session));
 
 	useEffect(() => {
@@ -186,7 +190,8 @@ function FlowSidePanel({ session }: SidePartProps<undefined>) {
 			return rawUrl;
 		}
 	}, [rawUrl, sessionFolder]);
-	const label = runState?.label ?? t("title");
+	// The + menu default (no card clicked) is the agent monitor: it follows each @Pi turn live.
+	const label = runState?.label ?? t("agentMonitor");
 
 	const sendAuth = useCallback(async () => {
 		const target = iframeRef.current?.contentWindow;

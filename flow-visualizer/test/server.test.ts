@@ -74,6 +74,109 @@ test("RunEventBus buffers history and notifies live subscribers", () => {
 	unsub();
 });
 
+test("RunEventBus tracks runs: latestRunId, listRuns, and done on run_end", () => {
+	const bus = new RunEventBus();
+	bus.publish({
+		t: 0,
+		runId: "agent-1",
+		source: "pi-agent",
+		kind: "run_start",
+		fromLane: "Composer",
+		toLane: "@Pi",
+		label: "turn start",
+		depth: 0,
+	});
+	bus.publish({
+		t: 4,
+		runId: "agent-1",
+		source: "pi-agent",
+		kind: "span_start",
+		fromLane: "@Pi",
+		toLane: "Model",
+		label: "prompt (1 messages)",
+		depth: 0,
+	});
+	bus.publish({
+		t: 9,
+		runId: "python-1",
+		source: "python",
+		kind: "run_start",
+		fromLane: "main.py",
+		toLane: "runtime",
+		label: "start",
+		depth: 0,
+	});
+
+	assert.equal(bus.latestRunId(), "python-1");
+	assert.equal(bus.latestRunId("pi-agent"), "agent-1");
+	assert.equal(bus.latestRunId("node"), undefined);
+
+	const runs = bus.listRuns();
+	assert.equal(runs.length, 2);
+	assert.equal(runs[0].runId, "python-1"); // newest first
+	assert.equal(runs[1].runId, "agent-1");
+	assert.equal(runs[1].source, "pi-agent");
+	assert.equal(runs[1].done, false);
+	assert.equal(runs[1].events, 2);
+
+	bus.publish({
+		t: 12,
+		runId: "agent-1",
+		source: "pi-agent",
+		kind: "run_end",
+		fromLane: "@Pi",
+		toLane: "Composer",
+		label: "answered",
+		depth: 0,
+	});
+	assert.equal(bus.listRuns().find((run) => run.runId === "agent-1")?.done, true);
+});
+
+test("RunEventBus.subscribeAll sees every event and unsubscribes cleanly", () => {
+	const bus = new RunEventBus();
+	const seen: string[] = [];
+	const unsubAll = bus.subscribeAll((ev) => seen.push(`${ev.runId}:${ev.kind}`));
+	const unsubRun = bus.subscribe("r-a", () => {
+		// Per-run listener also fires; subscribeAll must stay independent.
+	});
+
+	bus.publish({
+		t: 0,
+		runId: "r-a",
+		source: "pi-agent",
+		kind: "run_start",
+		fromLane: "Composer",
+		toLane: "@Pi",
+		label: "turn start",
+		depth: 0,
+	});
+	bus.publish({
+		t: 1,
+		runId: "r-b",
+		source: "python",
+		kind: "run_start",
+		fromLane: "m.py",
+		toLane: "runtime",
+		label: "start",
+		depth: 0,
+	});
+	assert.deepEqual(seen, ["r-a:run_start", "r-b:run_start"]);
+
+	unsubAll();
+	unsubRun();
+	bus.publish({
+		t: 2,
+		runId: "r-a",
+		source: "pi-agent",
+		kind: "run_end",
+		fromLane: "@Pi",
+		toLane: "Composer",
+		label: "answered",
+		depth: 0,
+	});
+	assert.deepEqual(seen, ["r-a:run_start", "r-b:run_start"]);
+});
+
 test("resolveInsideFolder blocks path traversal", () => {
 	assert.throws(() => resolveInsideFolder("/tmp/project", "../../etc/passwd"), /escapes project folder/);
 	assert.equal(resolveInsideFolder("/tmp/project", "src/main.py"), "/tmp/project/src/main.py");
