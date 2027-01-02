@@ -1,5 +1,10 @@
 # OpenAI Realtime Backend Implementation Plan
 
+> **Superseded on the `oss-realtime-backend` branch:** the direct OpenAI upstream, the `OPENAI_*` variables, and the
+> OpenAI price calculation are gone. The plugin now defaults to the self-hosted endpoint with `REALTIME_PROXY_TOKEN`
+> (override: `REALTIME_UPSTREAM_URL`) and shows token usage only. See `README.md`; the protocol adapter below is the
+> one still in use.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. Steps use checkbox syntax for tracking.
 
 **Goal:** Replace the Gemini Live upstream with the OpenAI Realtime WebSocket API using gpt-realtime-2.1-mini, while preserving Pi Roam voice relay behavior and Pi-agent handoff.

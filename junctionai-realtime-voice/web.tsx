@@ -16,6 +16,7 @@ import {
 	type PlaybackSegment,
 	playedAudioMilliseconds,
 } from "./playback-progress.ts";
+import { type SessionUsage, sessionUsageFromEvent } from "./realtime-usage.ts";
 
 const TOKEN_PATH = "/x/junctionai.realtimevoice/token";
 const TARGET_RATE = 24_000;
@@ -30,7 +31,8 @@ interface EngineHandlers {
 	onAssistantDelta(text: string): void;
 	onAssistantDone(text: string): void;
 	onAgentSpeaking(speaking: boolean): void;
-	onCost(costDollars: number | null, durationMs: number): void;
+	/** Session token usage as the upstream reports it; null means it reports none. */
+	onUsage(usage: SessionUsage | null): void;
 	/** The server answered the call's first frame: whether a Pi agent is behind it. */
 	onBrain(brain: boolean, requested: boolean): void;
 	/**
@@ -380,14 +382,10 @@ async function startRealtimeCall(
 				handlers.onAgentSpeaking(false);
 				break;
 			}
-			case "relay.cost": {
-				const dollars = parsed.cost_dollars;
-				const durationMs = parsed.duration_ms;
-				if (
-					(typeof dollars === "number" || dollars === null) &&
-					typeof durationMs === "number"
-				)
-					handlers.onCost(dollars, durationMs);
+			case "relay.usage": {
+				// Shown only while the upstream reports usage; null hides the value.
+				const reported = sessionUsageFromEvent(parsed);
+				if (reported !== undefined) handlers.onUsage(reported);
 				break;
 			}
 			case "relay.error": {
@@ -485,7 +483,7 @@ function RealtimeVoiceButton({ where }: ComposerButtonProps) {
 	const [muted, setMuted] = useState(false);
 	const [agentSpeaking, setAgentSpeaking] = useState(false);
 	const [elapsed, setElapsed] = useState(0);
-	const [cost, setCost] = useState("");
+	const [usage, setUsage] = useState<SessionUsage | null>(null);
 	const [assistantTranscript, setAssistantTranscript] = useState("");
 	const [brain, setBrain] = useState(false);
 	const [brainWorking, setBrainWorking] = useState(false);
@@ -527,7 +525,7 @@ function RealtimeVoiceButton({ where }: ComposerButtonProps) {
 		setStatus("connecting");
 		setDetail("");
 		setNotice("");
-		setCost("");
+		setUsage(null);
 		setAssistantTranscript("");
 		setBrain(false);
 		setBrainWorking(false);
@@ -544,12 +542,7 @@ function RealtimeVoiceButton({ where }: ComposerButtonProps) {
 					setAssistantTranscript((previous) => previous + text),
 				onAssistantDone: setAssistantTranscript,
 				onAgentSpeaking: setAgentSpeaking,
-				onCost: (dollars, durationMs) =>
-					setCost(
-						dollars === null
-							? `Unavailable · ${Math.round(durationMs / 1000)}s`
-							: `~$${dollars.toFixed(4)} · ${Math.round(durationMs / 1000)}s estimate`,
-					),
+				onUsage: setUsage,
 				onBrain: (on, requested) => {
 					setBrain(on);
 					if (requested && !on)
@@ -581,7 +574,7 @@ function RealtimeVoiceButton({ where }: ComposerButtonProps) {
 		setNotice("");
 		setMuted(false);
 		setAgentSpeaking(false);
-		setCost("");
+		setUsage(null);
 		setAssistantTranscript("");
 		setBrain(false);
 		setBrainWorking(false);
@@ -757,14 +750,14 @@ function RealtimeVoiceButton({ where }: ComposerButtonProps) {
 						</div>
 					) : null}
 
-					{cost ? (
+					{usage ? (
 						<div
 							style={{
 								color: "var(--semantic-color-text-secondary)",
 								fontFamily: "monospace",
 							}}
 						>
-							Usage: {cost}
+							Usage: {usage.inputTokens} in · {usage.outputTokens} out tokens
 						</div>
 					) : null}
 					{assistantTranscript ? (

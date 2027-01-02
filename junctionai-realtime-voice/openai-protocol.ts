@@ -1,8 +1,9 @@
 /**
- * Pure protocol helpers for the OpenAI Realtime WebSocket API.
+ * Pure protocol helpers for the OpenAI-compatible Realtime WebSocket protocol,
+ * as the self-hosted upstream speaks it (the same GA event names and fields).
  *
  * The browser continues to speak the relay's internal events. This module
- * translates between those events and the OpenAI wire format so the server
+ * translates between those events and the upstream wire format so the server
  * relay can remain testable without a network connection.
  */
 
@@ -322,7 +323,9 @@ export function parseOpenAIServerMessage(raw: string): OpenAIServerAction[] {
 			if (isRecord(event.error) && typeof event.error.message === "string") {
 				return [{ kind: "error", message: event.error.message }];
 			}
-			return [{ kind: "error", message: "OpenAI Realtime reported an error." }];
+			return [
+				{ kind: "error", message: "The Realtime endpoint reported an error." },
+			];
 		default:
 			return [];
 	}

@@ -1,9 +1,9 @@
 /**
- * The one tool Gemini Live gets: `ask_pi_agent`. Gemini is the ears and mouth;
- * the Pi agent is the brain. When a request needs information, files, skills,
- * MCP servers, or actions, Gemini calls this tool, the server places the
- * question in front of a session's agent (which runs the real tool calls) and
- * hands the final answer back for Gemini to speak.
+ * The one tool the Realtime model gets: `ask_pi_agent`. The model is the ears
+ * and mouth; the Pi agent is the brain. When a request needs information,
+ * files, skills, MCP servers, or actions, the model calls this tool, the server
+ * places the question in front of a session's agent (which runs the real tool
+ * calls) and hands the final answer back for the model to speak.
  *
  * This module holds the pure pieces — the tool declaration, parsing the call,
  * and finding the agent's answer — so the relay stays thin and testable.
@@ -11,13 +11,13 @@
 
 export const ASK_PI_AGENT = "ask_pi_agent";
 export const MAX_QUESTION_CHARS = 4000;
-/** How long the caller may wait for the agent's answer before Grok says so. */
+/** How long the caller may wait for the agent's answer before the model says so. */
 export const BRAIN_TIMEOUT_MS = 120_000;
 export const BRAIN_POLL_MS = 400;
 /** Let a run already under way finish this long before queuing behind it anyway. */
 export const IDLE_WAIT_MS = 45_000;
 
-/** What Grok is told when the tool cannot answer with the agent's words. */
+/** What the model is told when the tool cannot answer with the agent's words. */
 export const ANSWER_WAIT_FALLBACK =
 	"Pi is still working on that. Check the session for its progress, or for an approval it may be waiting for.";
 export const ANSWER_UNREADABLE =
@@ -33,7 +33,7 @@ export function instructions(brain: boolean): string {
 		: "You are a helpful voice assistant. Speak naturally and keep answers concise. You have no access to the user's Pi Roam agent, files, or tools in this call: if asked about them, say so and suggest starting the call from a session's composer.";
 }
 
-/** The function tool declared to Gemini Live (`BidiGenerateContent`). */
+/** The function tool declared to the Realtime model in `session.update`. */
 export function askPiAgentDeclaration() {
 	return {
 		name: ASK_PI_AGENT,
@@ -53,8 +53,8 @@ export function askPiAgentDeclaration() {
 }
 
 /**
- * The question inside a tool call's arguments — either a parsed object (Gemini
- * Live `functionCall.args`) or a JSON string — or `null` when invalid.
+ * The question inside a tool call's arguments — either a parsed object or a
+ * JSON string — or `null` when invalid.
  */
 export function parseQuestion(arguments_: unknown): string | null {
 	let parsed: unknown = arguments_;
@@ -105,14 +105,14 @@ export function answerAfter(
 	return null;
 }
 
-/** The `function_call_output` handed back to Grok: a JSON string, as the API wants. */
+/** The `function_call_output` handed back to the model: a JSON string, as the API wants. */
 export function toolOutput(answer: string): string {
 	return JSON.stringify({ answer });
 }
 
 /**
- * The agent's Markdown as plain words for the transcript panel (Grok gets the
- * original and puts it in its own words): markup off, code blocks marked, a
+ * The agent's Markdown as plain words for the transcript panel (the model gets
+ * the original and puts it in its own words): markup off, code blocks marked, a
  * table's cells separated by middots.
  */
 export function plainText(markdown: string): string {

@@ -49,7 +49,7 @@ import {
 	type RealtimeTarget,
 	resolveRealtimeTarget,
 } from "./realtime-config.ts";
-import { OpenAIRealtimeUsageAccumulator } from "./realtime-usage.ts";
+import { buildUsageEvent, RealtimeUsageAccumulator } from "./realtime-usage.ts";
 import {
 	buildRelayTokenResponse,
 	MAX_CLIENT_FRAME_BYTES,
@@ -275,8 +275,7 @@ const realtimeSocket =
 		let latestOutput: OutputItem | undefined;
 		let interruptedOutput: OutputItem | undefined;
 		let interruptResetTimer: NodeJS.Timeout | undefined;
-		const callStartedAt = Date.now();
-		const usage = new OpenAIRealtimeUsageAccumulator();
+		const usage = new RealtimeUsageAccumulator();
 		const pendingCalls = new Map<string, PendingCall>();
 		const cancelledResponses = new Set<string>();
 		const clean = () => {
@@ -475,8 +474,7 @@ const realtimeSocket =
 			clean();
 			return;
 		}
-		const providerName =
-			target.mode === "openai" ? "OpenAI Realtime" : "custom Realtime endpoint";
+		const providerName = "Realtime endpoint";
 		try {
 			// Upstream credentials stay in this server-side handshake and never reach the page.
 			upstream = new WebSocket(target.url, {
@@ -529,13 +527,6 @@ const realtimeSocket =
 							brain: brain !== null,
 							requested: requestedBrain,
 						});
-						if (target.mode === "custom") {
-							sendToClient({
-								type: "relay.cost",
-								cost_dollars: null,
-								duration_ms: Date.now() - callStartedAt,
-							});
-						}
 						break;
 					}
 					case "speech_started": {
@@ -603,12 +594,9 @@ const realtimeSocket =
 					}
 					case "response_done": {
 						turnOpen = false;
-						sendToClient({
-							type: "relay.cost",
-							cost_dollars:
-								target.mode === "openai" ? usage.add(action.usage) : null,
-							duration_ms: Date.now() - callStartedAt,
-						});
+						// Shown by the page only while the upstream reports usage;
+						// null hides it. It is never a price.
+						sendToClient(buildUsageEvent(usage.add(action.usage)));
 						sendToClient({ type: "response.output_audio.done" });
 						sendToClient({
 							type: "response.done",
@@ -674,9 +662,7 @@ const realtimeSocket =
 			const status = response.statusCode;
 			const accessHint =
 				status === 401 || status === 403
-					? target.mode === "openai"
-						? " Check OPENAI_API_KEY access and billing."
-						: " Check the proxy bearer token and endpoint authentication."
+					? " Check REALTIME_PROXY_TOKEN and the endpoint's bearer authentication."
 					: "";
 			sendError(
 				client,

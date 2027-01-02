@@ -1,7 +1,7 @@
 {
 	"name": "junctionai-realtime-voice",
 	"version": "0.1.0",
-	"description": "An OpenAI Realtime speech-to-speech assistant for Pi Roam with optional custom WebSocket endpoints.",
+	"description": "A realtime speech-to-speech assistant for Pi Roam, served by a self-hosted OpenAI-compatible Realtime endpoint.",
 	"keywords": [
 		"pi-roam-plugin"
 	],

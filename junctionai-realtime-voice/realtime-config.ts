@@ -1,51 +1,44 @@
-export const DEFAULT_OPENAI_REALTIME_URL =
-	"wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini";
+export const DEFAULT_REALTIME_UPSTREAM_URL =
+	"wss://speak.junctionai.online/v1/realtime";
 
 export type RealtimeTarget = {
-	readonly mode: "openai" | "custom";
 	readonly url: string;
 	readonly bearerToken: string;
 };
 
-/** Resolves the upstream WebSocket without ever mixing OpenAI and proxy credentials. */
+/**
+ * Resolves the self-hosted Realtime upstream. The bearer token is the
+ * operator-generated proxy secret, sent only by this server on its upstream
+ * handshake; it never reaches the browser.
+ */
 export function resolveRealtimeTarget(
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): RealtimeTarget {
-	const customUrl = env.OPENAI_REALTIME_URL?.trim();
-	if (!customUrl) {
-		const bearerToken = env.OPENAI_API_KEY?.trim();
-		if (!bearerToken) {
+	let url = DEFAULT_REALTIME_UPSTREAM_URL;
+	const override = env.REALTIME_UPSTREAM_URL?.trim();
+	if (override) {
+		let parsed: URL;
+		try {
+			parsed = new URL(override);
+		} catch {
+			throw new Error("REALTIME_UPSTREAM_URL must be a valid WebSocket URL");
+		}
+		if (parsed.username || parsed.password) {
+			throw new Error("REALTIME_UPSTREAM_URL must not include credentials");
+		}
+		if (parsed.protocol !== "wss:") {
 			throw new Error(
-				"OPENAI_API_KEY is required for the default OpenAI Realtime endpoint",
+				"REALTIME_UPSTREAM_URL must be a secure WebSocket URL (wss://)",
 			);
 		}
-		return {
-			mode: "openai",
-			url: DEFAULT_OPENAI_REALTIME_URL,
-			bearerToken,
-		};
+		url = override;
 	}
 
-	let parsed: URL;
-	try {
-		parsed = new URL(customUrl);
-	} catch {
-		throw new Error("OPENAI_REALTIME_URL must be a valid WebSocket URL");
-	}
-	if (parsed.username || parsed.password) {
-		throw new Error("OPENAI_REALTIME_URL must not include credentials");
-	}
-	if (parsed.protocol !== "wss:") {
-		throw new Error(
-			"OPENAI_REALTIME_URL must be a secure WebSocket URL (wss://)",
-		);
-	}
-
-	const bearerToken = env.OPENAI_REALTIME_PROXY_TOKEN?.trim();
+	const bearerToken = env.REALTIME_PROXY_TOKEN?.trim();
 	if (!bearerToken) {
 		throw new Error(
-			"OPENAI_REALTIME_PROXY_TOKEN is required when OPENAI_REALTIME_URL is set",
+			"REALTIME_PROXY_TOKEN is required for the Realtime upstream",
 		);
 	}
-	return { mode: "custom", url: customUrl, bearerToken };
+	return { url, bearerToken };
 }
